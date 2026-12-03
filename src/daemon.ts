@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, watch } from "node:fs";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, watch, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readJournal } from "./codex-integration-journal";
 import type { AppConfig } from "./config";
 import { atomicWriteFile, getConfigDir } from "./config";
 import { processRunning } from "./process";
@@ -225,6 +226,12 @@ export async function startBackgroundDaemon(
     throw new Error("Configured runtimeCommand is empty; rerun setup");
   }
 
+  const journal = readJournal();
+  const journalCodexHome = journal && "configPath" in journal && typeof journal.configPath === "string"
+    ? dirname(journal.configPath)
+    : undefined;
+  const resolvedCodexHome = process.env.CODEX_HOME?.trim() || journalCodexHome;
+
   let childPid: number;
   try {
     const child = spawn(command, [...baseArgs, "serve"], {
@@ -233,6 +240,7 @@ export async function startBackgroundDaemon(
       env: {
         ...process.env,
         CODEX_CHATGPT_WEB_HOME: home,
+        ...(resolvedCodexHome ? { CODEX_HOME: resolvedCodexHome } : {}),
       },
     });
     if (!child.pid) throw new Error("Failed to spawn daemon process");
