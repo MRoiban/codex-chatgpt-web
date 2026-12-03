@@ -58,7 +58,7 @@ codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt 
 它会：
 
 1. 从当前仓库构建启动器（安装依赖、下载 Electron、构建界面）。
-2. 安装两个 systemd 用户单元：`codex-chatgpt-web-xvfb.service`（显示器）和 `codex-chatgpt-web-launcher.service`（默认 `MemoryMax=2G`，可用 `--memory-max` 修改；桥接进程也受此限制）。
+2. 安装两个 systemd 用户单元：`codex-chatgpt-web-xvfb.service`（显示器）和 `codex-chatgpt-web-launcher.service`（默认 `MemoryMax=3G`，可用 `--memory-max` 修改；桥接进程也受此限制）。
 3. 使用你从任意已登录浏览器导出一次的会话登录 ChatGPT：DevTools → Network → 任一 chatgpt.com 请求 → **Copy as cURL**（Cookie 请求头、Cookie-Editor JSON 或 `storage-state.json` 也可以）。通过 `--login-file` 传入，或在提示时粘贴。已登录的启动器不会被改动。
 4. 通过启动器检查你的账户、连接 Codex，并在 `http://127.0.0.1:17841/v1` 启动桥接服务。
 

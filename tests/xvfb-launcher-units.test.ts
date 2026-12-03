@@ -32,6 +32,9 @@ test("launcher unit binds to the display, caps memory and keeps Chromium in its 
   expect(launcher).toContain('Environment="CODEX_CHATGPT_WEB_MAX_BROWSER_TABS=2"');
   expect(launcher).toContain("UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS");
   expect(launcher).toContain("MemoryHigh=1536M\nMemoryMax=2G");
+  const hardOnly = renderXvfbUnits({ ...base, memoryHigh: undefined, memoryMax: "3G" }).launcher;
+  expect(hardOnly).toContain("MemoryMax=3G");
+  expect(hardOnly).not.toContain("MemoryHigh");
   expect(launcher).toContain("KillMode=control-group");
   expect(launcher).toContain("[ -S /tmp/.X11-unix/X99 ]");
   expect(launcher).toContain(`ExecStart=${base.electronBinary} /opt/repo/launcher --password-store=basic --disable-gpu`);

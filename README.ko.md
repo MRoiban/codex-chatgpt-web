@@ -58,7 +58,7 @@ codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt 
 수행하는 작업:
 
 1. 이 체크아웃에서 런처를 빌드합니다(의존성 설치, Electron 다운로드, UI 빌드).
-2. systemd 사용자 유닛 두 개를 설치합니다: `codex-chatgpt-web-xvfb.service`(디스플레이)와 `codex-chatgpt-web-launcher.service`(기본 `MemoryMax=2G`, `--memory-max`로 변경 가능. 브리지 프로세스도 이 제한 안에 머뭅니다).
+2. systemd 사용자 유닛 두 개를 설치합니다: `codex-chatgpt-web-xvfb.service`(디스플레이)와 `codex-chatgpt-web-launcher.service`(기본 `MemoryMax=3G`, `--memory-max`로 변경 가능. 브리지 프로세스도 이 제한 안에 머뭅니다).
 3. 로그인된 브라우저에서 한 번 내보낸 세션으로 ChatGPT에 로그인합니다: DevTools → Network → chatgpt.com 요청 → **Copy as cURL**(Cookie 헤더, Cookie-Editor JSON, `storage-state.json`도 가능). `--login-file`로 전달하거나 요청 시 붙여 넣으세요. 이미 로그인된 런처는 그대로 둡니다.
 4. 런처를 통해 계정을 확인하고 Codex를 연결한 뒤 `http://127.0.0.1:17841/v1`에서 브리지를 시작합니다.
 

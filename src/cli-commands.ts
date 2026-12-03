@@ -82,7 +82,7 @@ Virtual display (Xvfb) options:
   --login-file FILE            ChatGPT session to import: cURL, Cookie header,
                                Cookie-Editor JSON, or storage-state.json
                                (default: the saved session, or a paste prompt)
-  --memory-max SIZE            systemd MemoryMax for the launcher (default: 2G)
+  --memory-max SIZE            hard memory limit for the launcher (default: 3G)
   --display :N                 X display number (default: first free from :99)
   --skip-build                 Reuse the existing launcher build
 
@@ -959,7 +959,7 @@ async function initXvfbLauncher(options: XvfbInitOptions, helpers: PromptHelpers
   const memoryMaxMb = /^(\d+)G$/.test(options.memoryMax)
     ? Number(options.memoryMax.slice(0, -1)) * 1024
     : Number(options.memoryMax.replace(/M$/, ""));
-  if (!/^\d+[MG]$/.test(options.memoryMax) || memoryMaxMb < 768) throw new Error("--memory-max must be at least 768M (e.g. 2G)");
+  if (!/^\d+[MG]$/.test(options.memoryMax) || memoryMaxMb < 768) throw new Error("--memory-max must be at least 768M (e.g. 3G)");
   const state = installXvfbUnits({
     unitSuffix: options.unitSuffix,
     xvfbBinary: support.xvfbBinary!,
@@ -969,7 +969,7 @@ async function initXvfbLauncher(options: XvfbInitOptions, helpers: PromptHelpers
     display,
     codexHome: dirname(getCodexConfigPath()),
     environment,
-    memoryHigh: `${Math.floor(memoryMaxMb * 0.75)}M`,
+    // Hard limit only: a soft MemoryHigh throttles ChatGPT turns into swap long before it helps.
     memoryMax: options.memoryMax,
     maxBrowserTabs: 2,
   }, repoRoot);
@@ -1278,7 +1278,7 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
       replaceRoute: replaceRoute || existing?.browserHost !== "launcher",
       ...(loginFileFlag ? { loginFile: loginFileFlag } : {}),
       ...(displayFlag ? { display: displayFlag } : {}),
-      memoryMax: memoryMaxFlag ?? "2G",
+      memoryMax: memoryMaxFlag ?? "3G",
       unitSuffix: unitSuffixFlag ?? "",
       ...(tunnelId ? { tunnelId } : {}),
       ...(runtimeKeyFileFlag ? { runtimeKeyFile: runtimeKeyFileFlag } : {}),

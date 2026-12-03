@@ -60,7 +60,7 @@ What it does:
 
 1. Builds the launcher from this checkout (installs dependencies, downloads Electron, builds the UI).
 2. Installs two systemd user units: `codex-chatgpt-web-xvfb.service` (the display) and
-   `codex-chatgpt-web-launcher.service` (`MemoryMax=2G` by default, `--memory-max` to change; the
+   `codex-chatgpt-web-launcher.service` (`MemoryMax=3G` by default, `--memory-max` to change; the
    bridge process stays inside that limit).
 3. Signs the launcher in to ChatGPT from a session you export once from any signed-in browser:
    DevTools → Network → a chatgpt.com request → **Copy as cURL** (a Cookie header, Cookie-Editor

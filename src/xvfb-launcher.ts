@@ -26,7 +26,8 @@ export interface XvfbUnitInput {
   codexHome: string;
   /** Extra environment for the launcher (non-default homes, test isolation). */
   environment?: Record<string, string>;
-  memoryHigh: string;
+  /** Soft throttle; omitted means only the hard MemoryMax applies. */
+  memoryHigh?: string;
   memoryMax: string;
   maxBrowserTabs: number;
 }
@@ -58,7 +59,7 @@ function environmentLine(key: string, value: string): string {
 
 export function renderXvfbUnits(input: XvfbUnitInput): { xvfb: string; launcher: string } {
   if (!/^:\d{1,4}$/.test(input.display)) throw new Error("Display must look like :99");
-  if (!/^\d+[KMG]$/.test(input.memoryHigh) || !/^\d+[KMG]$/.test(input.memoryMax)) {
+  if ((input.memoryHigh !== undefined && !/^\d+[KMG]$/.test(input.memoryHigh)) || !/^\d+[KMG]$/.test(input.memoryMax)) {
     throw new Error("Memory limits must look like 1536M or 2G");
   }
   const { xvfbUnit } = xvfbUnitNames(input.unitSuffix);
@@ -104,7 +105,7 @@ export function renderXvfbUnits(input: XvfbUnitInput): { xvfb: string; launcher:
     "Restart=on-failure",
     "RestartSec=10",
     "KillMode=control-group",
-    `MemoryHigh=${input.memoryHigh}`,
+    ...(input.memoryHigh ? [`MemoryHigh=${input.memoryHigh}`] : []),
     `MemoryMax=${input.memoryMax}`,
     "OOMPolicy=kill",
     "",

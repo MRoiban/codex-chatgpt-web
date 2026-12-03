@@ -58,7 +58,7 @@ codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt 
 処理内容：
 
 1. このチェックアウトからランチャーをビルドします（依存関係のインストール、Electron のダウンロード、UI のビルド）。
-2. systemd ユーザーユニットを 2 つインストールします：`codex-chatgpt-web-xvfb.service`（ディスプレイ）と `codex-chatgpt-web-launcher.service`（既定は `MemoryMax=2G`、`--memory-max` で変更可能。ブリッジプロセスもこの上限内に収まります）。
+2. systemd ユーザーユニットを 2 つインストールします：`codex-chatgpt-web-xvfb.service`（ディスプレイ）と `codex-chatgpt-web-launcher.service`（既定は `MemoryMax=3G`、`--memory-max` で変更可能。ブリッジプロセスもこの上限内に収まります）。
 3. サインイン済みのブラウザから一度だけエクスポートしたセッションで ChatGPT にサインインします：DevTools → Network → chatgpt.com へのリクエスト → **Copy as cURL**（Cookie ヘッダー、Cookie-Editor の JSON、`storage-state.json` も使えます）。`--login-file` で渡すか、求められたときに貼り付けてください。すでにサインイン済みのランチャーはそのままにします。
 4. ランチャー経由でアカウントを確認し、Codex を接続して、`http://127.0.0.1:17841/v1` でブリッジを起動します。
 
