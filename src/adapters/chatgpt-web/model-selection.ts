@@ -2,7 +2,9 @@ import {
   type ChatGptEffortActivation,
   chatGptModelOption,
   chatGptLockedEffortPanel,
+  chatGptRowNamesFamily,
   openChatGptModelRows,
+  readChatGptEffortOnlyEvidence,
   parseChatGptEffortSliderState,
   parseChatGptModelAnnouncement,
   readChatGptModelAnnouncements,
@@ -83,6 +85,23 @@ export function chatGptModelFamilyMatches(
       || family === "6" && effort === "max" && state.name === "astra" && /^max$/i.test(state.mode)));
 }
 
+const EXPECTED_MODE: Record<ChatGptWebAdapterEffort, string> = {
+  low: "instant", medium: "medium", high: "high", xhigh: "extra high", max: "pro",
+};
+
+/** Effort-only picker evidence ("Medium" header, "Medium, 2 of 3." status). Astra (6 at max) needs a named header. */
+export function chatGptEffortOnlyMatches(
+  evidence: { header: string; status: string },
+  family: ChatGptWebModelFamily,
+  effort: ChatGptWebAdapterEffort,
+): boolean {
+  if (family === "6" && effort === "max") return false;
+  const expected = EXPECTED_MODE[effort];
+  const normalize = (text: string) => text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const status = /^([^\p{P}\d]+?)\s*\p{P}/u.exec(normalize(evidence.status))?.[1];
+  return normalize(evidence.header) === expected && status === expected;
+}
+
 /** #993: the selected family is active; its fixed Instant announcement lives in the inert slider view. */
 export async function hasConfirmedLockedInstant(
   menu: EffortMenu,
@@ -125,7 +144,13 @@ export async function assertChatGptModelFamily(
       await menu.slider.getAttribute("aria-valuenow"),
     );
     const descriptions = await readChatGptModelAnnouncements(menu.slider);
-    if (checked && state && state.value === state.min + effortIndex && chatGptModelFamilyMatches(descriptions, family, effort)) return;
+    if (checked && state && state.value === state.min + effortIndex) {
+      if (chatGptModelFamilyMatches(descriptions, family, effort)) return;
+      // Effort-only picker: the checked row must explicitly name the family; header and status
+      // must both name exactly the requested effort.
+      const evidence = await readChatGptEffortOnlyEvidence(menu.slider);
+      if (evidence && chatGptEffortOnlyMatches(evidence, family, effort) && await chatGptRowNamesFamily(option, family)) return;
+    }
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, 50));
   } while (true);

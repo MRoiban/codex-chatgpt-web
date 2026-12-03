@@ -41,12 +41,13 @@ const EXPLICIT_GPT62_ROW = /^(?:GPT[-\s]?)?6\.2(?:\s+Sol)?$/i;
 // 2026-10-08 (388fca5), localized in 6.1.13: one row controls the latest family.
 // A match here is only a UI target. The caller still verifies version/name/effort.
 const LATEST_ROW = /^(?:Latest|最新|최신)$/i;
-const GPT56_ROW = /^GPT[-\s]?5\.6\s+Sol(?:\s+Pro)?$/i;
+// 2026-12-03 live capture: the retiring row is titled plain "GPT-5.6" (no "Sol").
+const GPT56_ROW = /^GPT[-\s]?5\.6(?:\s+Sol)?(?:\s+Pro)?$/i;
 
 // #1013/#1023, Nov 25–29: ChatGPT renders the model title and its localized
 // retirement notice in separate spans. Only the first span identifies the model.
 const gpt56Title = '> [data-menu-row-content] > div:only-of-type > span:first-child:not([hidden], [aria-hidden="true"])'
-  + ':is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"))';
+  + ':is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6 Sol Pro"), :text-is("GPT-5.6"), :text-is("GPT-5.6 Pro"))';
 const gpt56Notice = gpt56Title + " + span:last-child";
 const noExplicitName = ":not([aria-label], [aria-labelledby])";
 const gpt56NoticeRow = `[role="menuitemradio"]${noExplicitName}:has(${gpt56Notice})`;
@@ -121,6 +122,56 @@ export function parseChatGptModelAnnouncement(text: string): {
   return { version: match[1]!, ...(match[2] ? { name: match[2].toLowerCase() } : {}), mode: canonicalMode };
 }
 
+/**
+ * 2026-12-03 live capture: an effort-only picker variant names the model only on the checked
+ * family row ("GPT-6.2"). Its header renders only the effort (`data-effort-only="true"`, "Medium")
+ * and the slider status announces "Medium, 2 of 3.". Return that evidence only for this variant.
+ */
+export async function readChatGptEffortOnlyEvidence(
+  slider: Locator,
+): Promise<{ header: string; status: string } | undefined> {
+  return slider.evaluate(element => {
+    const doc = element.ownerDocument;
+    const menu = element.closest('[role="menu"]');
+    if (!menu) return undefined;
+    const rendered = (node: Element): boolean => {
+      for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+        if (parent.matches('[hidden], [inert], [aria-hidden="true"]')) return false;
+        const style = getComputedStyle(parent);
+        if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+      }
+      return true;
+    };
+    const headers = [...menu.querySelectorAll('[data-model-picker-view-toggle="true"]')]
+      .filter(header => header.closest('[role="menu"]') === menu && rendered(header));
+    if (headers.length !== 1) return undefined;
+    const labels = [...headers[0]!.querySelectorAll('[data-effort-only="true"]')].filter(rendered);
+    if (labels.length !== 1) return undefined;
+    const content = headers[0]!.querySelector("[data-menu-row-content]") ?? headers[0]!;
+    const header = (content.textContent ?? "").replace(/\s+/g, " ").trim();
+    // Any digit in the header means it names a model; that case belongs to the normal parser.
+    if (!header || /\d/.test(header) || header !== (labels[0]!.textContent ?? "").replace(/\s+/g, " ").trim()) return undefined;
+    const statuses = (element.closest('[role="menuitem"]')?.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/).filter(Boolean).map(id => doc.getElementById(id))
+      .filter(node => node?.getAttribute("role") === "status" && menu.contains(node));
+    if (statuses.length !== 1) return undefined;
+    return { header, status: (statuses[0]!.textContent ?? "").replace(/\s+/g, " ").trim() };
+  });
+}
+
+/** True only when the row's visible title explicitly names the requested family (never "Latest"). */
+export async function chatGptRowNamesFamily(row: Locator, version: "5.6" | "6" | "6.2"): Promise<boolean> {
+  if (await row.count() !== 1) return false;
+  const title = await row.evaluate(element => {
+    const content = element.querySelector(":scope > [data-menu-row-content]");
+    const first = content?.querySelector("span");
+    return (first?.textContent ?? "").replace(/\s+/g, " ").trim();
+  });
+  if (version === "6.2") return EXPLICIT_GPT62_ROW.test(title);
+  if (version === "6") return EXPLICIT_GPT6_ROW.test(title) || NAMED_GPT6_ROWS.sol.test(title) || NAMED_GPT6_ROWS.astra.test(title);
+  return GPT56_ROW.test(title);
+}
+
 /** Read model evidence only from the slider's own active picker. */
 export async function readChatGptModelAnnouncements(slider: Locator): Promise<string[]> {
   return slider.evaluate(element => {
@@ -180,7 +231,7 @@ const disabledEffort = radio + '[aria-disabled="true"][data-disabled][aria-check
 const lockedPanel = '[data-active="true"][aria-hidden="false"]:not([inert]):not([inert] *)'
   + `:has(> ${enabledFamily}[aria-checked="true"][data-model-selected])`
   + `:has(> ${enabledFamily} [data-menu-row-content] > :text-is("6"))`
-  + `:has(> ${enabledFamily} [data-menu-row-content] > :text-is("GPT-5.6 Sol"), > ${enabledFamily}${noExplicitName} ${gpt56Notice})`
+  + `:has(> ${enabledFamily} [data-menu-row-content] > :is(:text-is("GPT-5.6 Sol"), :text-is("GPT-5.6")), > ${enabledFamily}${noExplicitName} ${gpt56Notice})`
   + `:has(> ${disabledEffort} ~ ${disabledEffort}):not(:has(> ${disabledEffort} ~ ${disabledEffort} ~ ${disabledEffort}))`
   + `:not(:has(> :nth-child(6 of ${radio})))`
   + ':not(:has([role="slider"]))';
