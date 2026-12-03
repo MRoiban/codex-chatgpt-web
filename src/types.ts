@@ -312,6 +312,8 @@ export interface CodexProviderConfig {
     autoApproveToolCalls?: boolean;
     /** Experimental transport: adapt one context across one, two, or six ChatGPT messages. */
     experimentalBiggerContext?: boolean;
+    /** Restricts Bigger Context to these model families ("5.6", "6", "6.2"). */
+    experimentalBiggerContextFamilies?: Array<"5.6" | "6" | "6.2">;
     experimentalSkillAttachments?: boolean;
     /** Explicitly rebuild each automatic turn in a fresh browser conversation. */
     experimentalFreshConversationPerTurn?: boolean;

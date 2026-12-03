@@ -4,8 +4,10 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  CHATGPT_WEB_MODEL_FAMILIES,
   CHATGPT_WEB_ZERO_RISK_BACKEND_MODEL,
   CHATGPT_WEB_ZERO_RISK_PRO_BACKEND_MODEL,
+  type ChatGptWebModelFamily,
 } from "./chatgpt-web-models";
 import type { CodexProviderConfig } from "./types";
 import { VERSION } from "./version";
@@ -118,6 +120,8 @@ export interface AppConfig {
   extraHighAvailable?: boolean;
   proAvailable: boolean;
   experimentalBiggerContext: boolean;
+  /** Omitted: Bigger Context covers every supported model. */
+  experimentalBiggerContextFamilies?: ChatGptWebModelFamily[];
   composerPredictionsEnabled: boolean;
   experimentalSkillAttachments: boolean;
   experimentalFreshConversationPerTurn: boolean;
@@ -543,6 +547,13 @@ function parseConfig(value: unknown, path: string): AppConfig {
     && typeof parsed.experimentalBiggerContext !== "boolean") {
     throw new Error(`Invalid experimentalBiggerContext in ${path}`);
   }
+  if (parsed.experimentalBiggerContextFamilies !== undefined && (
+    !Array.isArray(parsed.experimentalBiggerContextFamilies)
+    || parsed.experimentalBiggerContextFamilies.length === 0
+    || parsed.experimentalBiggerContextFamilies.some(family => !CHATGPT_WEB_MODEL_FAMILIES.includes(family))
+  )) {
+    throw new Error(`Invalid experimentalBiggerContextFamilies in ${path}`);
+  }
   if (parsed.zeroRiskProEnabled !== undefined && typeof parsed.zeroRiskProEnabled !== "boolean") {
     throw new Error(`Invalid zeroRiskProEnabled in ${path}`);
   }
@@ -660,6 +671,7 @@ export function providerConfig(config: AppConfig): CodexProviderConfig {
       extraHighAvailable: !manual && config.extraHighAvailable === true,
       proAvailable: manual ? false : config.proAvailable,
       experimentalBiggerContext: manual ? false : config.experimentalBiggerContext,
+      ...(config.experimentalBiggerContextFamilies ? { experimentalBiggerContextFamilies: [...config.experimentalBiggerContextFamilies] } : {}),
       experimentalSkillAttachments: manual ? false : config.experimentalSkillAttachments,
       experimentalFreshConversationPerTurn: !manual && config.experimentalFreshConversationPerTurn === true,
       useTemporaryChats: config.useTemporaryChats,

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chatGptConversationKey } from "../src/adapters/chatgpt-web/conversation-key";
 import {
   availableChatGptWebModelRoutes,
+  chatGptWebBiggerContextApplies,
   CHATGPT_WEB_BACKEND_MODEL,
   CHATGPT_WEB_LUNA_BACKEND_MODEL,
   CHATGPT_WEB_LUNA_MODEL_ROUTE,
@@ -216,6 +217,23 @@ describe("fixed ChatGPT Web model routes", () => {
       browserMessageTokenLimit: 104_000,
       browserComposerCharLimit: 1_635_000,
     });
+  });
+
+  test("a Bigger Context family filter enlarges only the listed families", () => {
+    const only56 = { ...plus, experimentalBiggerContext: true, experimentalBiggerContextFamilies: ["5.6"] as const };
+    expect(resolveChatGptWebContextLimits(CHATGPT_WEB_BACKEND_MODEL, "medium", only56, "5.6"))
+      .toMatchObject({ contextWindow: 270_000, autoCompactTokenLimit: 240_000 });
+    expect(resolveChatGptWebContextLimits(CHATGPT_WEB_BACKEND_MODEL, "low", only56, "5.6"))
+      .toMatchObject({ contextWindow: 123_000, autoCompactTokenLimit: 96_000 });
+    for (const family of ["6", "6.2"] as const) {
+      expect(resolveChatGptWebContextLimits(CHATGPT_WEB_BACKEND_MODEL, "medium", only56, family))
+        .toEqual(resolveChatGptWebContextLimits(CHATGPT_WEB_BACKEND_MODEL, "medium", plus, family));
+    }
+    // Luna has no family, so a filter excludes it.
+    expect(resolveChatGptWebContextLimits(CHATGPT_WEB_LUNA_BACKEND_MODEL, "medium", only56))
+      .toEqual(resolveChatGptWebContextLimits(CHATGPT_WEB_LUNA_BACKEND_MODEL, "medium", plus));
+    expect(chatGptWebBiggerContextApplies({ experimentalBiggerContext: false, experimentalBiggerContextFamilies: ["5.6"] }, "5.6")).toBe(false);
+    expect(chatGptWebBiggerContextApplies({ experimentalBiggerContext: true }, undefined)).toBe(true);
   });
 
   test("GPT-6 Plus expands retained context without enlarging one message or unlocking unavailable efforts", () => {

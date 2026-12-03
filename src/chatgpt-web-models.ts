@@ -120,6 +120,18 @@ export interface ChatGptWebTransportLimits {
   browserComposerCharLimit?: number;
 }
 
+export const CHATGPT_WEB_MODEL_FAMILIES: readonly ChatGptWebModelFamily[] = ["5.6", "6", "6.2"];
+
+/** Bigger Context is on for this family (Luna has none, so a family filter excludes it). */
+export function chatGptWebBiggerContextApplies(
+  settings: { experimentalBiggerContext?: boolean; experimentalBiggerContextFamilies?: readonly ChatGptWebModelFamily[] },
+  modelFamily?: ChatGptWebModelFamily,
+): boolean {
+  if (settings.experimentalBiggerContext !== true) return false;
+  const families = settings.experimentalBiggerContextFamilies;
+  return families === undefined || (modelFamily !== undefined && families.includes(modelFamily));
+}
+
 /** Account capabilities gate model availability, not access to staged context. */
 export function supportsChatGptWebBiggerContext(
   backendModel: string,
@@ -175,7 +187,7 @@ export function resolveChatGptWebContextLimits(
     );
   }
   if (backendModel === CHATGPT_WEB_LUNA_BACKEND_MODEL) {
-    if (capabilities.experimentalBiggerContext) {
+    if (chatGptWebBiggerContextApplies(capabilities)) {
       return contextLimits(CHATGPT_WEB_LUNA_BIGGER_CONTEXT_WINDOW, CHATGPT_WEB_LUNA_BIGGER_AUTO_COMPACT_TOKEN_LIMIT);
     }
     // Luna carries continuity through a private checkpoint on every completed browser turn. Codex
@@ -205,7 +217,7 @@ export function resolveChatGptWebContextLimits(
   } else {
     throw new Error(`ChatGPT Plus context limit is not defined for unavailable effort: ${effort}`);
   }
-  if (!capabilities.experimentalBiggerContext
+  if (!chatGptWebBiggerContextApplies(capabilities, modelFamily)
     || !supportsChatGptWebBiggerContext(backendModel, effort, modelFamily)) return limits;
   if ((modelFamily === "6" || modelFamily === "6.2") && effort !== "max") {
     return contextLimits(
@@ -348,6 +360,8 @@ export interface ChatGptWebAccountCapabilities {
   extraHighAvailable?: boolean;
   proAvailable: boolean;
   experimentalBiggerContext?: boolean;
+  /** Limits Bigger Context to these browser families; omitted means every supported model. */
+  experimentalBiggerContextFamilies?: readonly ChatGptWebModelFamily[];
   browserInteractionMode?: "automatic" | "manual";
   zeroRiskProEnabled?: boolean;
 }

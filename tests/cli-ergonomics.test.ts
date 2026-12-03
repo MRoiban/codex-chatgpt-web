@@ -215,3 +215,15 @@ test("CLI start, status, logs, restart, and stop manage a real background daemon
     rmSync(home, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("bigger-context-models accepts all or a family list and rejects unknown families", () => {
+  const cfg = defaultConfig("browser-only");
+  expect(configGetValue(cfg, "bigger-context-models")).toBe("all");
+  expect(configSetValue(cfg, "bigger-context-models", "GPT-5.6-Sol").updated).toBe("5.6");
+  expect(cfg.experimentalBiggerContextFamilies).toEqual(["5.6"]);
+  expect(configSetValue(cfg, "bigger-context-models", "5.6, 6.2").updated).toBe("5.6,6.2");
+  expect(() => configSetValue(cfg, "bigger-context-models", "5.5")).toThrow("bigger-context-models");
+  expect(cfg.experimentalBiggerContextFamilies).toEqual(["5.6", "6.2"]);
+  configSetValue(cfg, "bigger-context-models", "all");
+  expect(cfg.experimentalBiggerContextFamilies).toBeUndefined();
+});

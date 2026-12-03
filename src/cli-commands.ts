@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { browserLoginStateExists, loginToChatGpt } from "./browser-login";
-import { availableChatGptWebModelRoutes, chatGptWebRouteEfforts, resolveChatGptWebContextLimits } from "./chatgpt-web-models";
+import { availableChatGptWebModelRoutes, CHATGPT_WEB_MODEL_FAMILIES, chatGptWebRouteEfforts, resolveChatGptWebContextLimits, type ChatGptWebModelFamily } from "./chatgpt-web-models";
 import { autoDetectChromeExecutable, discoverChromeExecutables } from "./chrome-discovery";
 import { badge, formatDuration, formatKeyValueRows, style } from "./cli-ui";
 import {
@@ -159,6 +159,7 @@ Keys:
   predictions                  true | false (composer next-message predictions)
   auto-approve                 true | false (auto-click "Allow once" for MCP tools)
   bigger-context               true | false (experimental multi-message context)
+  bigger-context-models        all | comma list of 5.6, 6, 6.2 (which models get it)
 
 Examples:
   codex-chatgpt-web config
@@ -234,6 +235,7 @@ const CONFIG_KEYS = [
   "predictions",
   "auto-approve",
   "bigger-context",
+  "bigger-context-models",
 ] as const;
 
 type ConfigKey = (typeof CONFIG_KEYS)[number];
@@ -260,6 +262,7 @@ export function configGetValue(config: AppConfig, key: string): string {
     case "predictions": return String(config.composerPredictionsEnabled);
     case "auto-approve": return String(config.autoApproveToolCalls);
     case "bigger-context": return String(config.experimentalBiggerContext);
+    case "bigger-context-models": return config.experimentalBiggerContextFamilies?.join(",") ?? "all";
     default:
       throw new Error(`Unknown config key ${JSON.stringify(key)}. Valid keys: ${CONFIG_KEYS.join(", ")}`);
   }
@@ -344,6 +347,20 @@ export function configSetValue(config: AppConfig, key: string, value: string): {
       }
       config.experimentalBiggerContext = enabled;
       return { updated: String(enabled) };
+    }
+    case "bigger-context-models": {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === "all") {
+        delete config.experimentalBiggerContextFamilies;
+        return { updated: "all" };
+      }
+      const families = [...new Set(normalized.split(",").map(part => part.trim().replace(/^gpt-?/, "").replace(/-?sol$/, "")))];
+      const invalid = families.filter(family => !CHATGPT_WEB_MODEL_FAMILIES.includes(family as ChatGptWebModelFamily));
+      if (families.length === 0 || invalid.length > 0) {
+        throw new Error(`bigger-context-models must be "all" or a comma list of ${CHATGPT_WEB_MODEL_FAMILIES.join(", ")}`);
+      }
+      config.experimentalBiggerContextFamilies = families as ChatGptWebModelFamily[];
+      return { updated: families.join(",") };
     }
     default:
       throw new Error(`Unknown config key ${JSON.stringify(key)}. Valid keys: ${CONFIG_KEYS.join(", ")}`);
@@ -669,6 +686,7 @@ export async function configCommand(args: string[], helpers: PromptHelpers): Pro
       ["predictions", configGetValue(config, "predictions")],
       ["auto-approve", configGetValue(config, "auto-approve")],
       ["bigger-context", configGetValue(config, "bigger-context")],
+      ["bigger-context-models", configGetValue(config, "bigger-context-models")],
       ["subagent-protocol", config.subagentProtocol],
     ])}\n`);
     stdout.write(`\n${style.dim("Update any value with: codex-chatgpt-web config set <key> <value>")}\n`);
@@ -756,6 +774,7 @@ export async function modelsCommand(args: string[], helpers: PromptHelpers): Pro
     extraHighAvailable: config.extraHighAvailable === true,
     proAvailable: config.proAvailable,
     experimentalBiggerContext: config.experimentalBiggerContext,
+    ...(config.experimentalBiggerContextFamilies ? { experimentalBiggerContextFamilies: config.experimentalBiggerContextFamilies } : {}),
     zeroRiskProEnabled: config.zeroRiskProEnabled,
   };
   const routes = availableChatGptWebModelRoutes(capabilities, false);
