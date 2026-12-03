@@ -14,10 +14,11 @@ import {
 } from "./codex-integration";
 import { readJournal } from "./codex-integration-journal";
 import type { AppConfig } from "./config";
-import { atomicWriteFile, getConfigDir, getConfigPath, loadConfig, loadConfigForSetup, saveConfig } from "./config";
+import { atomicWriteFile, getConfigDir, getConfigPath, installedBunExecutable, loadConfig, loadConfigForSetup, saveConfig } from "./config";
 import {
   importChatGptSession,
   isHeadlessEnvironment,
+  parseImportedSessionInput,
   readAllStdin,
   runRemoteWebLogin,
   type LoginPlanTier,
@@ -35,6 +36,24 @@ import { getServiceStatus, restartService, startService, stopService } from "./s
 import { existingFullSetupCredentials, setup, type SetupOptions } from "./setup";
 import { managedRuntimeKeyPath, tunnelStatus } from "./tunnel";
 import { VERSION } from "./version";
+import {
+  buildLauncherFromSource,
+  electronBinaryPath,
+  installXvfbUnits,
+  launcherImportSession,
+  launcherSessionStatus,
+  pickFreeDisplay,
+  readXvfbLauncherState,
+  repositoryRoot,
+  restartXvfbLauncher,
+  startXvfbLauncher,
+  stopXvfbLauncher,
+  waitForBridgeHealth,
+  waitForLauncherDescriptor,
+  xvfbLauncherSupported,
+  xvfbLauncherUnitStatus,
+  type XvfbLauncherState,
+} from "./xvfb-launcher";
 
 export interface PromptHelpers {
   confirm: (question: string, defaultYes?: boolean) => Promise<boolean>;
@@ -48,9 +67,24 @@ export interface PromptHelpers {
 export const COMMAND_HELP: Record<string, string> = {
   init: `Usage: codex-chatgpt-web init [options]
 
-Interactive quick-start wizard. Auto-detects Chrome/Chromium, defaults to
-headless + low-memory mode (120s idle browser shutdown), signs in to ChatGPT,
-installs the Codex route, and starts the background daemon.
+Interactive quick-start wizard. Signs in to ChatGPT, installs the Codex route,
+and starts the bridge.
+
+On Linux without a desktop (no $DISPLAY) it defaults to the launcher on a
+virtual display: builds the Electron launcher from this checkout, runs it on
+Xvfb as memory-capped systemd user services, imports your ChatGPT session,
+inspects the account through it, and connects Codex. ChatGPT blocks headless
+Chrome, so this is the reliable server setup. Elsewhere it uses managed Chrome
+(headless + low-memory by default).
+
+Virtual display (Xvfb) options:
+  --xvfb / --no-xvfb           Force or skip the virtual-display launcher
+  --login-file FILE            ChatGPT session to import: cURL, Cookie header,
+                               Cookie-Editor JSON, or storage-state.json
+                               (default: the saved session, or a paste prompt)
+  --memory-max SIZE            systemd MemoryMax for the launcher (default: 2G)
+  --display :N                 X display number (default: first free from :99)
+  --skip-build                 Reuse the existing launcher build
 
 Options:
   --browser-only               Skip prompt and use browser-only mode (no MCP tunnel)
@@ -70,6 +104,7 @@ Options:
 Examples:
   codex-chatgpt-web init
   codex-chatgpt-web init --browser-only --yes
+  codex-chatgpt-web init --xvfb --login-file ~/chatgpt-curl.txt --yes
 `,
   start: `Usage: codex-chatgpt-web start [--foreground|-f]
 
@@ -345,6 +380,11 @@ export async function startCommand(args: string[], helpers: PromptHelpers): Prom
     return;
   }
 
+  const xvfb = config.browserHost === "launcher" ? readXvfbLauncherState() : undefined;
+  if (xvfb) {
+    await startXvfbBridge(config, xvfb, false);
+    return;
+  }
   if (config.browserHost === "launcher") {
     throw new Error(
       "This installation is owned by the desktop Launcher. Start Codex Web GPT from the launcher app, "
@@ -386,6 +426,13 @@ export async function stopCommand(args: string[], helpers: PromptHelpers): Promi
   helpers.assertNoArgs(args);
   const config = loadConfigOrHint();
 
+  const xvfb = config.browserHost === "launcher" ? readXvfbLauncherState() : undefined;
+  if (xvfb) {
+    stopXvfbLauncher(xvfb);
+    stdout.write(`${badge("ok", "stopped")} ${xvfb.launcherUnit} stopped (the launcher and its bridge)\n`);
+    return;
+  }
+
   const osService = getServiceStatus();
   if (osService.supported && osService.loaded) {
     await stopService(config);
@@ -408,6 +455,12 @@ export async function restartCommand(args: string[], helpers: PromptHelpers): Pr
   const force = helpers.takeFlag(args, "--force");
   helpers.assertNoArgs(args);
   const config = loadConfigOrHint();
+
+  const xvfb = config.browserHost === "launcher" ? readXvfbLauncherState() : undefined;
+  if (xvfb) {
+    await startXvfbBridge(config, xvfb, true);
+    return;
+  }
 
   const osService = getServiceStatus();
   if (osService.supported && osService.installed) {
@@ -456,6 +509,8 @@ export async function statusCommand(args: string[], helpers: PromptHelpers): Pro
   const loggedIn = config.browserHost === "launcher" ? true : browserLoginStateExists(config);
   const tunnel = config.mode === "full" ? tunnelStatus(config) : undefined;
   const idleSec = config.browserIdleTimeoutSec ?? (config.lowMemoryMode ? 120 : 0);
+  const xvfbState = config.browserHost === "launcher" ? readXvfbLauncherState() : undefined;
+  const xvfbUnit = xvfbState ? xvfbLauncherUnitStatus(xvfbState) : undefined;
 
   const nextSteps: string[] = [];
   if (config.browserHost === "managed-chrome" && !chromeExists) {
@@ -465,7 +520,7 @@ export async function statusCommand(args: string[], helpers: PromptHelpers): Pro
     nextSteps.push("codex-chatgpt-web login");
   }
   if (!daemon.running) {
-    nextSteps.push(config.browserHost === "launcher" ? "Open the Codex Web GPT launcher app" : "codex-chatgpt-web start");
+    nextSteps.push(config.browserHost === "launcher" && !xvfbState ? "Open the Codex Web GPT launcher app" : "codex-chatgpt-web start");
   }
   if (!codex.installed || !codex.active) {
     nextSteps.push("codex-chatgpt-web route connect");
@@ -491,6 +546,7 @@ export async function statusCommand(args: string[], helpers: PromptHelpers): Pro
         activeBrowserTurns: daemon.activeBrowserTurns ?? 0,
         logPath: daemon.logPath,
       },
+      ...(xvfbState ? { xvfbLauncher: { ...xvfbState, unit: xvfbUnit } } : {}),
       settings: {
         mode: config.mode,
         browserHost: config.browserHost,
@@ -537,7 +593,10 @@ export async function statusCommand(args: string[], helpers: PromptHelpers): Pro
     [
       "Browser",
       config.browserHost === "launcher"
-        ? "embedded Electron launcher"
+        ? xvfbState
+          ? `Electron launcher on Xvfb ${xvfbState.display} · ${xvfbState.launcherUnit} ${xvfbUnit?.active ?? "unknown"}`
+            + (xvfbUnit?.memoryBytes ? ` · ${Math.round(xvfbUnit.memoryBytes / 1048576)} MB` : "")
+          : "embedded Electron launcher"
         : `${config.headed ? "headed" : "headless"} · ${config.lowMemoryMode ? "low-memory" : "standard"} · idle close ${idleSec > 0 ? `${idleSec}s` : "off"}`,
     ],
   ];
@@ -826,6 +885,165 @@ async function runHeadlessInteractiveLogin(
   return { skipped: false };
 }
 
+async function promptForSessionPaste(helpers: PromptHelpers): Promise<string> {
+  stdout.write(`\n${style.bold("Import your ChatGPT session")}\n`);
+  stdout.write("  1. Open https://chatgpt.com in a browser on any device and sign in.\n");
+  stdout.write("  2. Open DevTools -> Network -> click any chatgpt.com request -> right-click -> Copy as cURL\n");
+  stdout.write("     (or copy the Cookie header, Cookie-Editor JSON, or a Playwright storage-state.json).\n");
+  stdout.write("  3. Paste it below:\n\n");
+  return await helpers.prompt("Paste cURL / Cookie header / JSON: ");
+}
+
+async function importLoginIntoXvfbLauncher(
+  state: XvfbLauncherState,
+  storageState: unknown,
+  replace: boolean,
+): Promise<{ descriptorPath: string }> {
+  const descriptorPath = await waitForLauncherDescriptor(xvfbLauncherUnitStatus(state).mainPid);
+  const result = await launcherImportSession(descriptorPath, storageState, replace);
+  if (!result.authenticated) {
+    throw new Error("The launcher did not reach a signed-in ChatGPT session with the imported cookies. Copy them again from a signed-in browser.");
+  }
+  return { descriptorPath };
+}
+
+async function startXvfbBridge(config: AppConfig, state: XvfbLauncherState, restart: boolean): Promise<void> {
+  if (restart) restartXvfbLauncher(state);
+  else startXvfbLauncher(state);
+  await waitForBridgeHealth(config.port, 120_000);
+  const unit = xvfbLauncherUnitStatus(state);
+  stdout.write(`${badge("ok", restart ? "restarted" : "started")} ${style.bold(`codex-chatgpt-web ${VERSION}`)} via ${state.launcherUnit}\n`);
+  stdout.write(`${formatKeyValueRows([
+    ["URL", `http://${config.host}:${config.port}/v1`],
+    ["Display", `${state.display} (Xvfb)`],
+    ...(unit.memoryBytes ? [["Memory", `${Math.round(unit.memoryBytes / 1048576)} MB (systemd cap applies)`] as [string, string]] : []),
+  ])}\n`);
+}
+
+interface XvfbInitOptions {
+  mode: "browser-only" | "full";
+  port?: number;
+  replaceRoute: boolean;
+  loginFile?: string;
+  display?: string;
+  memoryMax: string;
+  unitSuffix: string;
+  tunnelId?: string;
+  runtimeKeyFile?: string;
+  runtimeKeyValue?: string;
+  interactive: boolean;
+  skipBuild: boolean;
+}
+
+/** Linux without a desktop: build the launcher, run it on Xvfb under systemd, sign in, connect Codex. */
+async function initXvfbLauncher(options: XvfbInitOptions, helpers: PromptHelpers): Promise<void> {
+  const support = xvfbLauncherSupported();
+  if (!support.supported) throw new Error(`Cannot use the Xvfb launcher: ${support.reason}`);
+  const repoRoot = repositoryRoot();
+  const step = (label: string, text: string) => stdout.write(`${badge("info", label)} ${text}\n`);
+
+  step("build", options.skipBuild
+    ? `Reusing the launcher build in ${repoRoot}`
+    : `Building the launcher from ${repoRoot} (first run downloads Electron)`);
+  const { electronBinary } = options.skipBuild
+    ? { electronBinary: electronBinaryPath(repoRoot) }
+    : buildLauncherFromSource(repoRoot, line => stdout.write(`${style.dim(`  ${line}`)}\n`));
+  if (!existsSync(electronBinary)) throw new Error(`No launcher build found (${electronBinary}); rerun without --skip-build`);
+
+  const previous = readXvfbLauncherState();
+  const display = options.display ?? previous?.display ?? pickFreeDisplay();
+  const environment: Record<string, string> = {};
+  if (process.env.CODEX_CHATGPT_WEB_HOME?.trim()) environment.CODEX_CHATGPT_WEB_HOME = getConfigDir();
+  const launcherData = process.env.CODEX_WEB_GPT_LAUNCHER_DATA_DIR?.trim();
+  if (launcherData) environment.CODEX_WEB_GPT_LAUNCHER_DATA_DIR = resolve(launcherData);
+  const memoryMaxMb = /^(\d+)G$/.test(options.memoryMax)
+    ? Number(options.memoryMax.slice(0, -1)) * 1024
+    : Number(options.memoryMax.replace(/M$/, ""));
+  if (!/^\d+[MG]$/.test(options.memoryMax) || memoryMaxMb < 768) throw new Error("--memory-max must be at least 768M (e.g. 2G)");
+  const state = installXvfbUnits({
+    unitSuffix: options.unitSuffix,
+    xvfbBinary: support.xvfbBinary!,
+    electronBinary,
+    launcherDir: join(repoRoot, "launcher"),
+    bunBinary: installedBunExecutable(),
+    display,
+    codexHome: dirname(getCodexConfigPath()),
+    environment,
+    memoryHigh: `${Math.floor(memoryMaxMb * 0.75)}M`,
+    memoryMax: options.memoryMax,
+    maxBrowserTabs: 2,
+  }, repoRoot);
+  step("systemd", `Installed ${state.xvfbUnit} (display ${display}) and ${state.launcherUnit} (MemoryMax=${options.memoryMax})`);
+  restartXvfbLauncher(state);
+  let descriptorPath = await waitForLauncherDescriptor(xvfbLauncherUnitStatus(state).mainPid);
+  stdout.write(`${badge("ok", "launcher")} Running on ${display}\n`);
+
+  // Sign in: keep a working session; otherwise seed it from cookies the user exported.
+  if ((await launcherSessionStatus(descriptorPath)).authenticated) {
+    stdout.write(`${badge("ok", "signed in")} The launcher already has a ChatGPT session\n`);
+  } else {
+    const savedState = join(getConfigDir(), "browser", "storage-state.json");
+    let raw: string | undefined;
+    if (options.loginFile) raw = readFileSync(resolve(options.loginFile), "utf8");
+    else if (existsSync(savedState)) {
+      step("login", `Using the saved session from ${savedState}`);
+      raw = readFileSync(savedState, "utf8");
+    } else if (options.interactive) raw = await promptForSessionPaste(helpers);
+    if (!raw) {
+      throw new Error(
+        "The launcher is not signed in to ChatGPT. Export your session from a signed-in browser "
+        + "(DevTools -> Copy as cURL, or Cookie-Editor JSON) and rerun with --login-file FILE, "
+        + "or run `codex-chatgpt-web login --import FILE` after setup.",
+      );
+    }
+    let imported = await launcherImportSession(descriptorPath, parseImportedSessionInput(raw), false).catch(error => {
+      if (!options.interactive || options.loginFile) throw error;
+      stdout.write(`${badge("warn", "login")} ${error instanceof Error ? error.message : String(error)}\n`);
+      return { imported: false, authenticated: false };
+    });
+    if (!imported.authenticated && options.interactive && !options.loginFile) {
+      imported = await launcherImportSession(descriptorPath, parseImportedSessionInput(await promptForSessionPaste(helpers)), false);
+    }
+    if (!imported.authenticated) throw new Error("The launcher could not sign in to ChatGPT with the imported session");
+    stdout.write(`${badge("ok", "signed in")} ChatGPT session imported into the launcher\n`);
+  }
+
+  step("setup", "Inspecting the account and connecting Codex through the launcher");
+  const setupOptions: SetupOptions = {
+    mode: options.mode,
+    browserInteractionMode: "automatic",
+    browserHostDescriptorPath: descriptorPath,
+    refreshAccountCapabilities: true,
+    acknowledgedUnofficial: true,
+    replaceCodexRoute: options.replaceRoute,
+    launcherRestartsBridge: true,
+    ...(options.port !== undefined ? { port: options.port } : {}),
+    ...(options.tunnelId ? { tunnelId: options.tunnelId } : {}),
+    ...(options.runtimeKeyFile ? { runtimeKeyFile: options.runtimeKeyFile } : {}),
+    ...(options.runtimeKeyValue ? { runtimeKeyValue: options.runtimeKeyValue } : {}),
+  };
+  const result = await setup(setupOptions);
+  stdout.write(`${badge("ok", "configured")} Saved ${result.configPath}\n`);
+
+  // The launcher starts the bridge for an existing config at boot.
+  restartXvfbLauncher(state);
+  descriptorPath = await waitForLauncherDescriptor(xvfbLauncherUnitStatus(state).mainPid);
+  const config = loadConfig();
+  await waitForBridgeHealth(config.port, 120_000);
+  const unit = xvfbLauncherUnitStatus(state);
+  stdout.write(`${badge("ok", "running")} Bridge listening on http://${config.host}:${config.port}/v1`
+    + `${unit.memoryBytes ? ` · ${Math.round(unit.memoryBytes / 1048576)} MB` : ""}\n`);
+
+  stdout.write(`\n${style.bold("Next steps:")}\n`);
+  if (result.connectorSetupRequired) {
+    stdout.write(`  • Attach your tunnel to the ${style.bold("Codex Native2")} connector at https://chatgpt.com/#settings/Plugins\n`);
+  }
+  stdout.write(`  • Restart Codex (CODEX_HOME=${dirname(getCodexConfigPath())}) and pick a model ending in (Web)\n`);
+  stdout.write("  • Apps that cache Codex's model list (e.g. T3 Code) may need their provider refreshed once\n");
+  stdout.write(`  • Start at boot without logging in: ${style.cyan("sudo loginctl enable-linger $USER")}\n`);
+  stdout.write(`  ${style.dim("Manage it with: codex-chatgpt-web status | restart | stop | logs")}\n`);
+}
+
 export async function handleLoginCommand(args: string[], helpers: PromptHelpers): Promise<void> {
   const web = helpers.takeFlag(args, "--web");
   const skipVerify = helpers.takeFlag(args, "--skip-verify");
@@ -873,6 +1091,17 @@ export async function handleLoginCommand(args: string[], helpers: PromptHelpers)
     }
     atomicWriteFile(resolve(exportPath), readFileSync(config.storageStatePath, "utf8"));
     stdout.write(`${badge("ok", "exported")} Saved session state to ${resolve(exportPath)} (mode 0600)\n`);
+    return;
+  }
+
+  const xvfbLogin = config.browserHost === "launcher" ? readXvfbLauncherState() : undefined;
+  if (xvfbLogin) {
+    if (web) throw new Error("With the Xvfb launcher, sign in with `codex-chatgpt-web login --import [FILE]`.");
+    const raw = importFile && importFile !== "-"
+      ? readFileSync(importFile, "utf8")
+      : !stdin.isTTY ? await readAllStdin() : await promptForSessionPaste(helpers);
+    const signedIn = await importLoginIntoXvfbLauncher(xvfbLogin, parseImportedSessionInput(raw), true);
+    stdout.write(`${badge("ok", "signed in")} ChatGPT session imported into the launcher (${signedIn.descriptorPath})\n`);
     return;
   }
 
@@ -930,12 +1159,40 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
   const noStart = helpers.takeFlag(args, "--no-start");
   const yes = helpers.takeFlag(args, "--yes");
   const replaceRoute = helpers.takeFlag(args, "--replace-codex-route");
+  const xvfbFlag = helpers.takeFlag(args, "--xvfb");
+  const noXvfbFlag = helpers.takeFlag(args, "--no-xvfb");
+  const loginFileFlag = helpers.takeOption(args, "--login-file");
+  const displayFlag = helpers.takeOption(args, "--display");
+  const memoryMaxFlag = helpers.takeOption(args, "--memory-max");
+  const unitSuffixFlag = helpers.takeOption(args, "--unit-suffix");
+  const skipBuild = helpers.takeFlag(args, "--skip-build");
   helpers.assertNoArgs(args);
+  if (xvfbFlag && noXvfbFlag) throw new Error("Choose --xvfb or --no-xvfb");
 
   if (codexHomeFlag) process.env.CODEX_HOME = resolve(codexHomeFlag);
 
   const interactive = !yes && Boolean(stdin.isTTY && stdout.isTTY);
   stdout.write(`${style.bold(`codex-chatgpt-web ${VERSION}`)} — Quick Setup\n\n`);
+
+  // Linux without a desktop: ChatGPT blocks headless Chromium, so the recommended host is the
+  // launcher on a virtual display (Xvfb) under systemd.
+  let useXvfb = xvfbFlag;
+  if (!xvfbFlag && !noXvfbFlag && !chromeFlag && !headlessFlag && !headedFlag && isHeadlessEnvironment()) {
+    const support = xvfbLauncherSupported();
+    if (support.supported) {
+      useXvfb = interactive
+        ? await helpers.confirm("No desktop detected. Run the launcher on a virtual display (recommended; headless Chrome is blocked by ChatGPT's bot check)?", true)
+        : true;
+    } else {
+      stdout.write(`${badge("warn", "xvfb")} ${support.reason}; falling back to headless Chrome\n`);
+    }
+  }
+  if (!useXvfb && (loginFileFlag || displayFlag || memoryMaxFlag || unitSuffixFlag || skipBuild)) {
+    throw new Error("--login-file, --display, --memory-max, --unit-suffix and --skip-build need --xvfb");
+  }
+  if (useXvfb && (chromeFlag || headlessFlag || headedFlag || lowMemFlag || stdMemFlag || idleRaw !== undefined)) {
+    throw new Error("--chrome, --headless/--headed, --low-memory/--standard-memory and --browser-idle-timeout-sec do not apply with --xvfb");
+  }
 
   // 0. Check for existing Codex integration journal (orphaned or targeting another CODEX_HOME)
   const existingJournal = readJournal();
@@ -988,6 +1245,49 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
   }
 
   const existing = existsSync(getConfigPath()) ? loadConfigForSetup() : undefined;
+  if (useXvfb) {
+    let mode: "browser-only" | "full" = fullFlag ? "full" : browserOnlyFlag ? "browser-only" : existing?.mode === "full" ? "full" : "browser-only";
+    if (!browserOnlyFlag && !fullFlag && interactive) {
+      stdout.write("\nChoose mode:\n");
+      stdout.write(`  ${style.bold("1)")} Browser-only ${style.dim("(ChatGPT Web chat/context/images, no local MCP tools)")}\n`);
+      stdout.write(`  ${style.bold("2)")} Full harness ${style.dim("(ChatGPT Web + local Codex tools via OpenAI Tunnel)")}\n`);
+      const choice = (await helpers.prompt(`Selection [${mode === "full" ? "2" : "1"}]: `)).trim();
+      if (choice === "2" || choice.toLowerCase() === "full") mode = "full";
+      else if (choice === "1") mode = "browser-only";
+    }
+    let runtimeKeyValue: string | undefined;
+    let tunnelId = tunnelIdFlag;
+    if (mode === "full") {
+      const reusable = existingFullSetupCredentials(existing, "automatic");
+      if (!tunnelId && !reusable.tunnelId && interactive) {
+        stdout.write("\nFull mode requires an OpenAI tunnel ID and runtime key.\n");
+        tunnelId = await helpers.prompt("Tunnel ID: ");
+      }
+      if (!runtimeKeyFileFlag && !reusable.runtimeKey && !existsSync(managedRuntimeKeyPath("automatic")) && interactive) {
+        runtimeKeyValue = await helpers.secretPrompt("Runtime key (hidden): ");
+      }
+    }
+    if (interactive) {
+      stdout.write(`\n${style.dim("Note: This is independent, unofficial browser automation for your own ChatGPT account.")}\n`);
+      if (!await helpers.confirm("Continue with setup?", true)) throw new Error("Setup cancelled");
+    }
+    if (displayFlag !== undefined && !/^:\d{1,4}$/.test(displayFlag)) throw new Error("--display must look like :99");
+    await initXvfbLauncher({
+      mode,
+      ...(portRaw ? { port: Number(portRaw) } : {}),
+      replaceRoute: replaceRoute || existing?.browserHost !== "launcher",
+      ...(loginFileFlag ? { loginFile: loginFileFlag } : {}),
+      ...(displayFlag ? { display: displayFlag } : {}),
+      memoryMax: memoryMaxFlag ?? "2G",
+      unitSuffix: unitSuffixFlag ?? "",
+      ...(tunnelId ? { tunnelId } : {}),
+      ...(runtimeKeyFileFlag ? { runtimeKeyFile: runtimeKeyFileFlag } : {}),
+      ...(runtimeKeyValue ? { runtimeKeyValue } : {}),
+      interactive,
+      skipBuild,
+    }, helpers);
+    return;
+  }
   if (existing?.browserHost === "launcher") {
     stdout.write(`${badge("info", "migrate")} Switching from desktop Launcher mode to headless CLI (managed-chrome) mode.\n`);
   }

@@ -281,6 +281,22 @@ function requireAutomaticBrowserInspection(host, operation) {
   }
 }
 
+
+/**
+ * Exported cookie jars can hold the same (name, domain, path) twice, once HttpOnly and once not.
+ * Chromium refuses to overwrite an HttpOnly cookie with a plain one, so keep only the last copy.
+ */
+function dedupeStorageStateCookies(storageState) {
+  if (!storageState || typeof storageState !== "object" || !Array.isArray(storageState.cookies)) return storageState;
+  const byKey = new Map();
+  for (const cookie of storageState.cookies) {
+    const key = cookie && typeof cookie === "object" ? `${cookie.name}\u0000${cookie.domain}\u0000${cookie.path}` : Symbol("cookie");
+    byKey.delete(key);
+    byKey.set(key, cookie);
+  }
+  return { ...storageState, cookies: [...byKey.values()] };
+}
+
 class BrowserTurnCancelledError extends Error {
   constructor(traceId) {
     super(`Browser turn ${traceId} was cancelled by the user`);
@@ -2952,6 +2968,27 @@ class BrowserHost {
     return this.snapshot();
   }
 
+  /**
+   * Headless setup (Xvfb): seed the owned ChatGPT session from a Playwright storage state that
+   * `codex-chatgpt-web login --import` produced. Unless `replace` is set, an already signed-in
+   * session is kept untouched, so rerunning setup never wipes a working login.
+   */
+  async importSessionStorageState(storageState, { replace = false } = {}) {
+    requireAutomaticBrowserInspection(this, "ChatGPT session import");
+    if (!replace) {
+      const current = await this.refreshAuthentication().catch(() => this.snapshot());
+      if (current?.authenticated === true) return { imported: false, snapshot: current };
+    }
+    // Validate before the owned session is cleared, so a bad file never signs a working launcher out.
+    validatePasskeyLoginState(dedupeStorageStateCookies(storageState));
+    const snapshot = await this.withManualOperation("ChatGPT session import", () => this.installPasskeyLogin({
+      storageState: dedupeStorageStateCookies(storageState),
+      cleanup: async () => {},
+    }));
+    this.logger.info("browser.session_storage_imported", { replaced: replace === true });
+    return { imported: true, snapshot };
+  }
+
   async logout() {
     requireAutomaticBrowserInspection(this, "Automated ChatGPT logout verification");
     return await this.withManualOperation("ChatGPT logout", async () => {
@@ -3047,7 +3084,7 @@ class BrowserHost {
       throw new Error("ChatGPT browser is unavailable while its renderer restarts. Retry when it is ready.");
     }
     if (this.reauthenticationRequired
-      && !["ChatGPT login", "ChatGPT passkey login", "ChatGPT logout"].includes(this.manualOperation)) return this.snapshot();
+      && !["ChatGPT login", "ChatGPT passkey login", "ChatGPT session import", "ChatGPT logout"].includes(this.manualOperation)) return this.snapshot();
     if (this.authenticationProbe) return this.authenticationProbe;
     // did-finish-load and the login polling loop can arrive together. Only one probe may
     // navigate the shared primary surface; overlapping loadURL calls abort one another.
@@ -3412,6 +3449,7 @@ module.exports = {
   BrowserHost,
   BrowserTurnCancelledError,
   CHATGPT_VIEWPORT_CSS,
+  dedupeStorageStateCookies,
   IDLE_BROWSER_URL,
   isChatGptCloudflareChallengeResponse,
   isNewChatUrl,

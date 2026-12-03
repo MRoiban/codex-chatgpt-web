@@ -23,6 +23,7 @@
 - **自动检测 Chrome / Chromium / Brave / Edge / Playwright Chromium**，无需手动查找 `--chrome` 路径。
 - **真正的无头 + 低内存模式（`--headless --low-memory`）**：精简 Chromium 启动参数、限制单渲染进程，并支持 **空闲自动关闭浏览器**（默认 120 秒空闲后浏览器内存降至 **0 MB**，下次对话自动重新拉起）。
 - **Electron 内存参数开关**：如果仍需使用桌面启动器，也可通过 `CODEX_CHATGPT_WEB_LOW_MEMORY=1` 限制内存占用。
+- **无桌面的 Linux 服务器**：`init` 会在虚拟显示器（Xvfb）上运行启动器，并作为限制内存的 systemd 用户服务运行。ChatGPT 会拦截无头 Chrome，而这种方式可以正常工作。
 
 ---
 
@@ -42,6 +43,26 @@ codex-chatgpt-web init
 ```
 
 完成后重启 Codex，在模型选择器中选择以 **(Web)** 结尾的模型即可。
+
+### 无桌面的 Linux 服务器（推荐方式）
+
+ChatGPT 会向无头 Chromium 返回反机器人页面，因此在没有显示器的机器上，`init` 会改为在虚拟 X 显示器上运行常规的 Electron 启动器：
+
+```bash
+sudo apt install xvfb            # once
+codex-chatgpt-web init           # detects "no desktop" and offers the virtual display (default)
+# non-interactive:
+codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt --yes
+```
+
+它会：
+
+1. 从当前仓库构建启动器（安装依赖、下载 Electron、构建界面）。
+2. 安装两个 systemd 用户单元：`codex-chatgpt-web-xvfb.service`（显示器）和 `codex-chatgpt-web-launcher.service`（默认 `MemoryMax=2G`，可用 `--memory-max` 修改；桥接进程也受此限制）。
+3. 使用你从任意已登录浏览器导出一次的会话登录 ChatGPT：DevTools → Network → 任一 chatgpt.com 请求 → **Copy as cURL**（Cookie 请求头、Cookie-Editor JSON 或 `storage-state.json` 也可以）。通过 `--login-file` 传入，或在提示时粘贴。已登录的启动器不会被改动。
+4. 通过启动器检查你的账户、连接 Codex，并在 `http://127.0.0.1:17841/v1` 启动桥接服务。
+
+之后可用 `codex-chatgpt-web status | restart | stop` 管理 systemd 单元；会话过期时用 `codex-chatgpt-web login --import FILE` 替换。运行 `sudo loginctl enable-linger $USER` 可在开机时无需登录即自动启动。会缓存 Codex 模型列表的应用（例如 T3 Code）可能需要刷新一次提供方，才能显示 **(Web)** 模型。
 
 ### 非交互式配置
 

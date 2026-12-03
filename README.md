@@ -23,6 +23,7 @@ This fork adds:
 - **Auto-detected Chrome / Chromium / Brave / Edge / Playwright Chromium** — no manual `--chrome` path hunting.
 - **True headless + low-memory mode (`--headless --low-memory`)** with slimmed Chromium flags, single-renderer limit, and **automatic idle browser teardown** (drops browser RAM to **0 MB** after 120s idle, transparently relaunching on the next turn).
 - **Electron memory knobs** if you still prefer running the desktop launcher (`CODEX_CHATGPT_WEB_LOW_MEMORY=1`).
+- **Linux servers without a desktop**: `init` runs the launcher on a virtual display (Xvfb) as memory-capped systemd user services. ChatGPT blocks headless Chrome; this works.
 
 ---
 
@@ -42,6 +43,37 @@ codex-chatgpt-web init
 ```
 
 Then restart Codex and pick a model ending in **(Web)**.
+
+### Linux server without a desktop (recommended there)
+
+ChatGPT serves an anti-bot page to headless Chromium, so on a machine with no display `init`
+runs the regular Electron launcher on a virtual X display instead:
+
+```bash
+sudo apt install xvfb            # once
+codex-chatgpt-web init           # detects "no desktop" and offers the virtual display (default)
+# non-interactive:
+codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt --yes
+```
+
+What it does:
+
+1. Builds the launcher from this checkout (installs dependencies, downloads Electron, builds the UI).
+2. Installs two systemd user units: `codex-chatgpt-web-xvfb.service` (the display) and
+   `codex-chatgpt-web-launcher.service` (`MemoryMax=2G` by default, `--memory-max` to change; the
+   bridge process stays inside that limit).
+3. Signs the launcher in to ChatGPT from a session you export once from any signed-in browser:
+   DevTools → Network → a chatgpt.com request → **Copy as cURL** (a Cookie header, Cookie-Editor
+   JSON or `storage-state.json` work too). Pass it with `--login-file`, or paste it when asked.
+   A launcher that is already signed in is left alone.
+4. Inspects your account through the launcher, connects Codex, and starts the bridge on
+   `http://127.0.0.1:17841/v1`.
+
+Afterwards `codex-chatgpt-web status | restart | stop` manage the systemd units, and
+`codex-chatgpt-web login --import FILE` replaces the session if it ever expires. Run
+`sudo loginctl enable-linger $USER` so it starts at boot without a login. Apps that cache
+Codex's model list (for example T3 Code) may need their provider refreshed once to show the
+**(Web)** models.
 
 ### Non-interactive setup
 

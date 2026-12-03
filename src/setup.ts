@@ -67,6 +67,8 @@ export interface SetupOptions {
   replaceCodexRoute?: boolean;
   preserveDisconnectedRoute?: boolean;
   restartService?: boolean;
+  /** The caller restarts the launcher after setup; its running bridge may keep holding the port. */
+  launcherRestartsBridge?: boolean;
   acknowledgedUnofficial?: boolean;
   tunnelId?: string;
   runtimeKeyFile?: string;
@@ -228,6 +230,16 @@ export function portBindFailureMessage(
   if (platform !== "win32" || error.code !== "EACCES") return message;
   return `${message}. Windows may have reserved this port, another service may hold it exclusively, or security software may be blocking it. `
     + "See \"Windows: Cannot bind the local port (EACCES)\" in TROUBLESHOOTING.md";
+}
+
+async function ownBridgeAnswers(host: string, port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://${host}:${port}/healthz`, { signal: AbortSignal.timeout(3_000) });
+    const body = await response.json() as { service?: unknown };
+    return response.ok && body.service === "codex-chatgpt-web";
+  } catch {
+    return false;
+  }
 }
 
 async function assertPortAvailable(host: string, port: number): Promise<void> {
@@ -661,7 +673,9 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
     );
   }
   if (changedWhileLoaded && !preliminaryChange && existing) await assertServiceIdle(existing);
-  if (!beforeService.loaded) await assertPortAvailable(config.host, config.port);
+  if (!beforeService.loaded && !(launcherOwned && options.launcherRestartsBridge && await ownBridgeAnswers(config.host, config.port))) {
+    await assertPortAvailable(config.host, config.port);
+  }
 
   if (!launcherOwned) {
     saveConfig(config);

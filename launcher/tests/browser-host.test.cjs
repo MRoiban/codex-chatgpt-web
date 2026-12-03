@@ -4430,3 +4430,16 @@ test("retainedTabTtlMs=0 releases completed and failed automatic tabs immediatel
   ]);
   assert.equal(host.turnTabs.size, 0);
 });
+
+test("session import keeps one cookie per name, domain and path", () => {
+  const { dedupeStorageStateCookies } = require("../electron/browser-host.cjs");
+  const cookie = (name, domain, httpOnly) => ({ name, domain, path: "/", value: String(httpOnly), httpOnly });
+  const input = {
+    cookies: [cookie("cf", ".chatgpt.com", false), cookie("cf", "chatgpt.com", true), cookie("cf", ".chatgpt.com", true)],
+    origins: [],
+  };
+  const output = dedupeStorageStateCookies(input);
+  assert.deepEqual(output.cookies.map(entry => [entry.domain, entry.httpOnly]), [["chatgpt.com", true], [".chatgpt.com", true]]);
+  assert.equal(input.cookies.length, 3);
+  assert.equal(dedupeStorageStateCookies(null), null);
+});

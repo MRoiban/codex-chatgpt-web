@@ -774,3 +774,56 @@ test("browser control server rejects malformed retained-conversation contracts",
     await server.close();
   }
 });
+
+test("headless session status and import keep a signed-in session unless replace is requested", async () => {
+  let authenticated = true;
+  let mode = "automatic";
+  const imports = [];
+  const host = Object.assign(Object.create(BrowserHost.prototype), {
+    getBrowserInteractionMode: () => mode,
+    logger: { info() {}, warn() {}, error() {} },
+    refreshAuthentication: async () => ({ authenticated, status: authenticated ? "ready" : "signed-out" }),
+    snapshot: () => ({ authenticated, status: authenticated ? "ready" : "signed-out" }),
+    withManualOperation: async (_name, action) => await action(),
+    installPasskeyLogin: async (transfer) => {
+      imports.push(transfer.storageState);
+      await transfer.cleanup();
+      authenticated = true;
+      return { authenticated: true, status: "ready" };
+    },
+  });
+  const server = await new BrowserControlServer({
+    logger: { info() {}, warn() {}, error() {} }, getBrowserHost: () => host, getPreferences: () => ({}),
+  }).start();
+  const { endpoint, token } = server.descriptor();
+  const post = (path, body) => fetch(`${endpoint}${path}`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const cookie = httpOnly => ({ name: "__Secure-next-auth.session-token", value: "v", domain: ".chatgpt.com", path: "/",
+    expires: -1, httpOnly, secure: true, sameSite: "Lax" });
+  // A duplicate (name, domain, path) with a different HttpOnly flag reaches the browser only once.
+  const storageState = { cookies: [cookie(false), cookie(true)], origins: [] };
+  try {
+    assert.deepEqual(await (await post("/v1/session/status", {})).json(), { authenticated: true, status: "ready" });
+    assert.deepEqual(await (await post("/v1/session/import", { storageState })).json(), { imported: false, authenticated: true });
+    assert.equal(imports.length, 0);
+    assert.deepEqual(await (await post("/v1/session/import", { storageState, replace: true })).json(), { imported: true, authenticated: true });
+    assert.equal(imports.length, 1);
+    assert.deepEqual(imports[0].cookies.map(entry => entry.httpOnly), [true]);
+    assert.equal((await post("/v1/session/import", { storageState: { cookies: [], origins: [] }, replace: true })).status === 200, false);
+    assert.equal(imports.length, 1);
+    authenticated = false;
+    assert.deepEqual(await (await post("/v1/session/status", {})).json(), { authenticated: false, status: "signed-out" });
+    assert.deepEqual(await (await post("/v1/session/import", { storageState })).json(), { imported: true, authenticated: true });
+    assert.equal(imports.length, 2);
+    assert.equal((await post("/v1/session/import", {})).status, 400);
+    assert.equal((await post("/v1/session/import", { storageState, replace: "yes" })).status, 400);
+    mode = "manual";
+    assert.notEqual((await post("/v1/session/status", {})).status, 200);
+    assert.notEqual((await post("/v1/session/import", { storageState, replace: true })).status, 200);
+    assert.equal(imports.length, 2);
+    const unauthorized = await fetch(`${endpoint}/v1/session/import`, { method: "POST", body: "{}" });
+    assert.equal(unauthorized.status, 401);
+  } finally { await server.close(); }
+});

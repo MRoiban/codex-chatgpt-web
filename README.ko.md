@@ -23,6 +23,7 @@
 - **Chrome / Chromium / Brave / Edge / Playwright Chromium 자동 감지**.
 - **헤드리스 + 저메모리 모드(`--headless --low-memory`)**: 저메모리 Chromium 플래그, 단일 렌더러 제한, **유휴 시 브라우저 자동 종료**(기본 120초 유휴 후 브라우저 RAM **0 MB**, 다음 턴에 자동 재실행).
 - **Electron 런처용 메모리 제한 옵션**(`CODEX_CHATGPT_WEB_LOW_MEMORY=1`).
+- **데스크톱이 없는 Linux 서버**: `init`이 런처를 가상 디스플레이(Xvfb)에서 메모리 제한이 있는 systemd 사용자 서비스로 실행합니다. ChatGPT는 헤드리스 Chrome을 차단하지만 이 방식은 동작합니다.
 
 ---
 
@@ -42,6 +43,26 @@ codex-chatgpt-web init
 ```
 
 완료 후 Codex를 재시작하고 **(Web)** 으로 끝나는 모델을 선택하세요.
+
+### 데스크톱이 없는 Linux 서버 (권장)
+
+ChatGPT는 헤드리스 Chromium에 봇 차단 페이지를 보여 주므로, 디스플레이가 없는 머신에서는 `init`이 일반 Electron 런처를 가상 X 디스플레이에서 실행합니다:
+
+```bash
+sudo apt install xvfb            # once
+codex-chatgpt-web init           # detects "no desktop" and offers the virtual display (default)
+# non-interactive:
+codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt --yes
+```
+
+수행하는 작업:
+
+1. 이 체크아웃에서 런처를 빌드합니다(의존성 설치, Electron 다운로드, UI 빌드).
+2. systemd 사용자 유닛 두 개를 설치합니다: `codex-chatgpt-web-xvfb.service`(디스플레이)와 `codex-chatgpt-web-launcher.service`(기본 `MemoryMax=2G`, `--memory-max`로 변경 가능. 브리지 프로세스도 이 제한 안에 머뭅니다).
+3. 로그인된 브라우저에서 한 번 내보낸 세션으로 ChatGPT에 로그인합니다: DevTools → Network → chatgpt.com 요청 → **Copy as cURL**(Cookie 헤더, Cookie-Editor JSON, `storage-state.json`도 가능). `--login-file`로 전달하거나 요청 시 붙여 넣으세요. 이미 로그인된 런처는 그대로 둡니다.
+4. 런처를 통해 계정을 확인하고 Codex를 연결한 뒤 `http://127.0.0.1:17841/v1`에서 브리지를 시작합니다.
+
+이후 `codex-chatgpt-web status | restart | stop`으로 systemd 유닛을 관리하고, 세션이 만료되면 `codex-chatgpt-web login --import FILE`로 교체합니다. `sudo loginctl enable-linger $USER`를 실행하면 로그인 없이 부팅 시 시작됩니다. Codex 모델 목록을 캐시하는 앱(예: T3 Code)은 **(Web)** 모델을 표시하려면 공급자를 한 번 새로 고쳐야 할 수 있습니다.
 
 ### 비대화형 설정
 

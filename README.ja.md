@@ -23,6 +23,7 @@
 - **Chrome / Chromium / Brave / Edge / Playwright Chromium の自動検出**。
 - **ヘッドレス＋省メモリモード（`--headless --low-memory`）**：省メモリ Chromium フラグ、単一レンダラー制限、**アイドル時の自動ブラウザ終了**（デフォルト 120 秒後にブラウザ RAM **0 MB**、次のターンで自動再起動）。
 - **Electron ランチャー用の省メモリ環境変数**（`CODEX_CHATGPT_WEB_LOW_MEMORY=1`）。
+- **デスクトップのない Linux サーバー**：`init` はランチャーを仮想ディスプレイ（Xvfb）上で、メモリ上限付きの systemd ユーザーサービスとして実行します。ChatGPT はヘッドレス Chrome をブロックしますが、この方式は動作します。
 
 ---
 
@@ -42,6 +43,26 @@ codex-chatgpt-web init
 ```
 
 その後 Codex を再起動し、**(Web)** で終わるモデルを選択してください。
+
+### デスクトップのない Linux サーバー（推奨）
+
+ChatGPT はヘッドレス Chromium にボット対策ページを返すため、ディスプレイのないマシンでは `init` が通常の Electron ランチャーを仮想 X ディスプレイ上で実行します：
+
+```bash
+sudo apt install xvfb            # once
+codex-chatgpt-web init           # detects "no desktop" and offers the virtual display (default)
+# non-interactive:
+codex-chatgpt-web init --xvfb --browser-only --login-file ~/chatgpt-session.txt --yes
+```
+
+処理内容：
+
+1. このチェックアウトからランチャーをビルドします（依存関係のインストール、Electron のダウンロード、UI のビルド）。
+2. systemd ユーザーユニットを 2 つインストールします：`codex-chatgpt-web-xvfb.service`（ディスプレイ）と `codex-chatgpt-web-launcher.service`（既定は `MemoryMax=2G`、`--memory-max` で変更可能。ブリッジプロセスもこの上限内に収まります）。
+3. サインイン済みのブラウザから一度だけエクスポートしたセッションで ChatGPT にサインインします：DevTools → Network → chatgpt.com へのリクエスト → **Copy as cURL**（Cookie ヘッダー、Cookie-Editor の JSON、`storage-state.json` も使えます）。`--login-file` で渡すか、求められたときに貼り付けてください。すでにサインイン済みのランチャーはそのままにします。
+4. ランチャー経由でアカウントを確認し、Codex を接続して、`http://127.0.0.1:17841/v1` でブリッジを起動します。
+
+以降は `codex-chatgpt-web status | restart | stop` で systemd ユニットを管理でき、セッションが期限切れになったら `codex-chatgpt-web login --import FILE` で置き換えます。`sudo loginctl enable-linger $USER` を実行すると、ログインなしで起動時に開始されます。Codex のモデル一覧をキャッシュするアプリ（T3 Code など）では、**(Web)** モデルを表示するためにプロバイダーを一度更新する必要がある場合があります。
 
 ### 非対話セットアップ
 

@@ -102,6 +102,9 @@ class BrowserControlServer {
       || request.url === "/v1/turn/end";
     const isTurnRelease = request.url === "/v1/turn/release";
     const isSessionInspect = request.url === "/v1/session/inspect";
+    // Headless (Xvfb) setup: report sign-in and seed the session from `login --import` output.
+    const isSessionStatus = request.url === "/v1/session/status";
+    const isSessionImport = request.url === "/v1/session/import";
     const isProxyResolution = request.url === "/v1/network/resolve-proxy";
     const manualAction = new Map([
       ["/v1/manual/start", "start"],
@@ -111,14 +114,14 @@ class BrowserControlServer {
       ["/v1/manual/end", "end"],
       ["/v1/manual/cancel", "cancel"],
     ]).get(request.url);
-    if (request.method !== "POST" || (!isTurn && !isTurnRelease && !isSessionInspect && !isProxyResolution && !manualAction)) {
+    if (request.method !== "POST" || (!isTurn && !isTurnRelease && !isSessionInspect && !isSessionStatus && !isSessionImport && !isProxyResolution && !manualAction)) {
       writeJson(response, 404, { error: "not_found" });
       return;
     }
     try {
       const body = await readJson(
         request,
-        manualAction === "start" ? MAX_MANUAL_START_BODY_BYTES : MAX_BODY_BYTES,
+        manualAction === "start" || isSessionImport ? MAX_MANUAL_START_BODY_BYTES : MAX_BODY_BYTES,
       );
       if (isProxyResolution) {
         const url = new URL(body?.url);
@@ -136,6 +139,25 @@ class BrowserControlServer {
       const preferences = this.getPreferences();
       const host = this.getBrowserHost();
       if (!host) throw new Error("browser host is not ready");
+      if (isSessionStatus || isSessionImport) {
+        if (host.browserInteractionMode() === "manual") {
+          const error = new Error("ChatGPT session status and import are disabled in Zero Risk mode");
+          error.code = "manual_browser_inspection_disabled";
+          throw error;
+        }
+        if (isSessionStatus) {
+          const snapshot = await host.refreshAuthentication().catch(() => host.snapshot());
+          writeJson(response, 200, { authenticated: snapshot?.authenticated === true, status: snapshot?.status ?? null });
+          return;
+        }
+        if (!body || typeof body !== "object" || !body.storageState || typeof body.storageState !== "object") {
+          throw new Error("storageState is required");
+        }
+        if (body.replace !== undefined && typeof body.replace !== "boolean") throw new Error("replace is invalid");
+        const result = await host.importSessionStorageState(body.storageState, { replace: body.replace === true });
+        writeJson(response, 200, { imported: result.imported, authenticated: result.snapshot?.authenticated === true });
+        return;
+      }
       if (isSessionInspect) {
         if (host.browserInteractionMode() === "manual") {
           const error = new Error(
