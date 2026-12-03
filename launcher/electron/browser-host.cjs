@@ -33,6 +33,7 @@ const IDLE_BROWSER_URL = "data:text/html;charset=utf-8,%3C!doctype%20html%3E%3Ch
 const PRIMARY_VIEW_BOOTSTRAP_TIMEOUT_MS = 10_000;
 const MAX_BROWSER_VIEW_DIMENSION = 16_384;
 const MAX_BROWSER_TABS = 5;
+const LOW_MEMORY_MAX_BROWSER_TABS = 2;
 const MAX_CANCELLED_TURN_TRACES = 256;
 const MANUAL_SUBMIT_TIMEOUT_MS = 60_000;
 const MANUAL_COMPACTION_SUBMIT_TIMEOUT_MS = 120_000;
@@ -47,6 +48,38 @@ const TURN_HEARTBEAT_SWEEP_MS = 5_000;
 const TURN_HEARTBEAT_TIMEOUT_MS = 60_000;
 const TURN_TAB_BOOTSTRAP_TIMEOUT_MS = 120_000;
 const RETAINED_TURN_TAB_TTL_MS = 30 * 60 * 1000;
+const LOW_MEMORY_RETAINED_TURN_TAB_TTL_MS = 2 * 60 * 1000;
+
+function isTruthyEnvFlag(value) {
+  if (typeof value !== "string") return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
+function resolveMaxBrowserTabs(env = process.env) {
+  const raw = env?.CODEX_CHATGPT_WEB_MAX_BROWSER_TABS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_BROWSER_TABS) {
+      return parsed;
+    }
+  }
+  return isTruthyEnvFlag(env?.CODEX_CHATGPT_WEB_LOW_MEMORY)
+    ? LOW_MEMORY_MAX_BROWSER_TABS
+    : MAX_BROWSER_TABS;
+}
+
+function resolveRetainedTabTtlMs(env = process.env) {
+  const raw = env?.CODEX_CHATGPT_WEB_RETAINED_TAB_TTL_SEC?.trim();
+  if (raw !== undefined && raw !== "") {
+    if (/^\d+$/.test(raw)) {
+      return Number(raw) * 1000;
+    }
+  }
+  return isTruthyEnvFlag(env?.CODEX_CHATGPT_WEB_LOW_MEMORY)
+    ? LOW_MEMORY_RETAINED_TURN_TAB_TTL_MS
+    : RETAINED_TURN_TAB_TTL_MS;
+}
 
 function recordTurnActivity(tab, now = Date.now()) {
   const state = tab.approvalPending ? "approval"
@@ -379,6 +412,8 @@ class BrowserHost {
     this.userCancelledTurnOwners = new Map();
     this.manualTerminalSignals = new Map();
     this.manualCompletionSignals = new Map();
+    this.maxBrowserTabs = resolveMaxBrowserTabs();
+    this.retainedTabTtlMs = resolveRetainedTabTtlMs();
     this.interactionModeOverride = null;
     this.selectedTabId = "home";
     this.manualOperation = null;
@@ -577,15 +612,16 @@ class BrowserHost {
 
   async createTurnTab(traceId, helperPid, conversationKey, connectorIdentity, signal) {
     signal?.throwIfAborted();
-    if (this.turnTabs.size >= MAX_BROWSER_TABS
+    const maxTabs = this.maxBrowserTabs ?? MAX_BROWSER_TABS;
+    if (this.turnTabs.size >= maxTabs
       && !BrowserHost.prototype.evictOldestReclaimableTurnTab.call(this)) {
       throw new Error(
-        `ChatGPT Web already has ${MAX_BROWSER_TABS} browser tabs; close one before starting another turn to avoid excessive parallel traffic on the ChatGPT account`,
+        `ChatGPT Web already has ${maxTabs} browser tabs; close one before starting another turn to avoid excessive parallel traffic on the ChatGPT account`,
       );
     }
     const id = randomBytes(12).toString("base64url");
     const surfaceId = randomBytes(24).toString("base64url");
-    const ordinal = Array.from({ length: MAX_BROWSER_TABS }, (_unused, index) => index + 1)
+    const ordinal = Array.from({ length: maxTabs }, (_unused, index) => index + 1)
       .find(candidate => ![...this.turnTabs.values()].some(tab => tab.ordinal === candidate));
     if (!ordinal) throw new Error("ChatGPT Web browser tab allocation is inconsistent");
     const view = new WebContentsView({
@@ -666,14 +702,15 @@ class BrowserHost {
   }
 
   createManualTurnTab(traceId, helperPid, conversationKey, prompt, manualSubmitTimeoutMs) {
-    if (this.turnTabs.size >= MAX_BROWSER_TABS
+    const maxTabs = this.maxBrowserTabs ?? MAX_BROWSER_TABS;
+    if (this.turnTabs.size >= maxTabs
       && !BrowserHost.prototype.evictOldestReclaimableTurnTab.call(this)) {
       throw new Error(
-        `ChatGPT Web already has ${MAX_BROWSER_TABS} browser tabs; close one before starting another turn to avoid excessive parallel traffic on the ChatGPT account`,
+        `ChatGPT Web already has ${maxTabs} browser tabs; close one before starting another turn to avoid excessive parallel traffic on the ChatGPT account`,
       );
     }
     const id = randomBytes(12).toString("base64url");
-    const ordinal = Array.from({ length: MAX_BROWSER_TABS }, (_unused, index) => index + 1)
+    const ordinal = Array.from({ length: maxTabs }, (_unused, index) => index + 1)
       .find(candidate => ![...this.turnTabs.values()].some(tab => tab.ordinal === candidate));
     if (!ordinal) throw new Error("ChatGPT Web browser tab allocation is inconsistent");
     const view = new WebContentsView({
@@ -1515,7 +1552,7 @@ class BrowserHost {
             ...[...this.turnTabs.values()].map((tab) => this.tabSnapshot(tab)),
           ]
         : [homeTab],
-      maxTabs: MAX_BROWSER_TABS,
+      maxTabs: this.maxBrowserTabs ?? MAX_BROWSER_TABS,
     };
   }
 
@@ -1610,16 +1647,17 @@ class BrowserHost {
       this.refreshTurnLeases("sweep_gap", now);
       return;
     }
+    const retainedTtlMs = this.retainedTabTtlMs ?? RETAINED_TURN_TAB_TTL_MS;
     for (const tab of [...this.turnTabs.values()]) {
       if (tab.failedAt !== undefined) {
-        if (now - tab.failedAt < RETAINED_TURN_TAB_TTL_MS) continue;
+        if (now - tab.failedAt < retainedTtlMs) continue;
         this.logger.info("browser.failed_tab_expired", { tabId: tab.id, traceId: tab.traceId });
         this.removeTurnTab(tab, false);
         continue;
       }
       if (tab.interactionMode === "manual") {
         if (tab.status === "ready") {
-          if (now - (tab.lastHeartbeatAt ?? 0) < RETAINED_TURN_TAB_TTL_MS) continue;
+          if (now - (tab.lastHeartbeatAt ?? 0) < retainedTtlMs) continue;
           this.logger.info("browser.retained_tab_expired", { tabId: tab.id, traceId: tab.traceId });
           this.removeTurnTab(tab, false);
           continue;
@@ -1637,7 +1675,7 @@ class BrowserHost {
         continue;
       }
       if (tab.status === "ready") {
-        if (now - (tab.lastHeartbeatAt ?? 0) < RETAINED_TURN_TAB_TTL_MS) continue;
+        if (now - (tab.lastHeartbeatAt ?? 0) < retainedTtlMs) continue;
         this.logger.info("browser.retained_tab_expired", { tabId: tab.id, traceId: tab.traceId });
         this.removeTurnTab(tab, false);
         continue;
@@ -2668,8 +2706,10 @@ class BrowserHost {
     if (status === "completed") {
       this.logger.info("browser.tab_completed", { tabId: tab.id, traceId });
     }
+    const retainedTtlMs = this.retainedTabTtlMs ?? RETAINED_TURN_TAB_TTL_MS;
     if (status === "completed"
       && retain
+      && retainedTtlMs > 0
       && tab.conversationKey
       && (!tab.connectorIdentity || connectorBound)) {
       tab.connectorBound = connectorBound === true;
@@ -2680,7 +2720,7 @@ class BrowserHost {
       this.writeDescriptor();
       return { cancelledByUser };
     }
-    if (status === "failed" && tab.interactionMode === "automatic" && tab.bootstrapReady === true
+    if (status === "failed" && retainedTtlMs > 0 && tab.interactionMode === "automatic" && tab.bootstrapReady === true
       && !authenticationRequired && !cancelledByUser && !tab.view.webContents.isDestroyed()) {
       // Preserve the page the error asks the user to inspect. This is a terminal document, not a
       // retained conversation: heartbeats and reuse reject it, and the runtime retires its tools.
@@ -3381,4 +3421,6 @@ module.exports = {
   navigationErrorForLog,
   navigationOriginForLog,
   NEW_CHAT_URL,
+  resolveMaxBrowserTabs,
+  resolveRetainedTabTtlMs,
 };

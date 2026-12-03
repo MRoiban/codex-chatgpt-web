@@ -297,6 +297,10 @@ export interface CodexProviderConfig {
     stallTimeoutSec?: number;
     /** Keep the single controlled browser visible. */
     headed?: boolean;
+    /** Reduce browser memory usage (low-memory Chromium flags and defaults). */
+    lowMemoryMode?: boolean;
+    /** Close the managed Chrome process after this many idle seconds (0 disables auto-close). */
+    browserIdleTimeoutSec?: number;
     /** Attach the turn-bound Codex MCP capability for every connector-capable Web model. */
     localToolsEnabled?: boolean;
     /** Account capability proven by the authenticated browser probe. */

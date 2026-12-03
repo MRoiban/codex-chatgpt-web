@@ -945,6 +945,8 @@ export interface ResolvedBrowserConfig {
   chromeExecutablePath: string;
   turnTimeoutMs?: number;
   headed: boolean;
+  lowMemoryMode?: boolean;
+  browserIdleTimeoutSec?: number;
   autoApproveToolCalls: boolean;
   useTemporaryChats: boolean;
 }
@@ -1689,7 +1691,63 @@ class ChatGptBrowserDiagnostics {
   }
 }
 
-export function resolveBrowserConfig(provider: CodexProviderConfig): ResolvedBrowserConfig {
+const DEFAULT_LOW_MEMORY_IDLE_TIMEOUT_SEC = 120;
+
+const LOW_MEMORY_CHROMIUM_ARGS = [
+  "--disable-extensions",
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-sync",
+  "--disable-default-apps",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--mute-audio",
+  "--disable-dev-shm-usage",
+  "--renderer-process-limit=1",
+  "--disable-features=Translate,BackForwardCache,MediaRouter,OptimizationHints",
+] as const;
+
+export function managedChromeLaunchArgs(lowMemoryMode: boolean, headed: boolean): string[] {
+  if (!lowMemoryMode) return [];
+  return headed
+    ? [...LOW_MEMORY_CHROMIUM_ARGS]
+    : [...LOW_MEMORY_CHROMIUM_ARGS, "--disable-gpu"];
+}
+
+function parseOptionalEnvBoolean(value: string | undefined, name: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === "1" || normalized === "true") return true;
+  if (normalized === "0" || normalized === "false") return false;
+  throw new Error(`${name} must be 1, 0, true, or false`);
+}
+
+export function resolveManagedBrowserIdleTimeoutSec(
+  configured: number | undefined,
+  lowMemoryMode: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const envRaw = env.CODEX_CHATGPT_WEB_BROWSER_IDLE_TIMEOUT_SEC?.trim();
+  if (envRaw !== undefined && envRaw !== "") {
+    if (!/^\d+$/.test(envRaw)) {
+      throw new Error("CODEX_CHATGPT_WEB_BROWSER_IDLE_TIMEOUT_SEC must be a non-negative integer");
+    }
+    return Number(envRaw);
+  }
+  if (configured !== undefined) {
+    if (!Number.isInteger(configured) || configured < 0) {
+      throw new Error("ChatGPT Web browserIdleTimeoutSec must be a non-negative integer");
+    }
+    return configured;
+  }
+  return lowMemoryMode ? DEFAULT_LOW_MEMORY_IDLE_TIMEOUT_SEC : 0;
+}
+
+export function resolveBrowserConfig(
+  provider: CodexProviderConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedBrowserConfig {
   const configured = provider.chatgptWeb ?? {};
   const appName = configured.appName?.trim() || CHATGPT_CONNECTOR_NAME;
   const browserHost = configured.browserHost ?? "managed-chrome";
@@ -1718,6 +1776,15 @@ export function resolveBrowserConfig(provider: CodexProviderConfig): ResolvedBro
   if (isLegacyChatGptConnectorName(appName)) {
     throw new Error(legacyChatGptConnectorMigrationMessage(appName));
   }
+  const envHeadless = parseOptionalEnvBoolean(env.CODEX_CHATGPT_WEB_HEADLESS, "CODEX_CHATGPT_WEB_HEADLESS");
+  const envLowMemory = parseOptionalEnvBoolean(env.CODEX_CHATGPT_WEB_LOW_MEMORY, "CODEX_CHATGPT_WEB_LOW_MEMORY");
+  const headed = envHeadless !== undefined ? !envHeadless : configured.headed !== false;
+  const lowMemoryMode = envLowMemory !== undefined ? envLowMemory : configured.lowMemoryMode === true;
+  const browserIdleTimeoutSec = resolveManagedBrowserIdleTimeoutSec(
+    configured.browserIdleTimeoutSec,
+    lowMemoryMode,
+    env,
+  );
   return {
     appName,
     browserHost,
@@ -1727,7 +1794,9 @@ export function resolveBrowserConfig(provider: CodexProviderConfig): ResolvedBro
     storageStatePath: resolve(expandUserPath(configured.storageStatePath?.trim() || join(getConfigDir(), "browser", "storage-state.json"))),
     chromeExecutablePath: resolve(expandUserPath(configured.chromeExecutablePath?.trim() || defaultChromeExecutable())),
     ...(turnTimeoutMs !== undefined ? { turnTimeoutMs } : {}),
-    headed: configured.headed !== false,
+    headed,
+    lowMemoryMode,
+    browserIdleTimeoutSec,
     autoApproveToolCalls: configured.autoApproveToolCalls === true,
     useTemporaryChats: configured.useTemporaryChats !== false,
   };
@@ -1862,6 +1931,9 @@ export class ChatGptBrowserWorker {
   private context?: BrowserContext;
   private page?: Page;
   private managedBrowserReady?: Promise<{ browser: Browser; context: BrowserContext }>;
+  private idleCloseTimer?: ReturnType<typeof setTimeout>;
+  private idleCloseInFlight?: Promise<void>;
+  private activeMaintenanceCount = 0;
   private launcherHelper?: LauncherBrowserHelperClient;
   private maintenanceTail: Promise<void> = Promise.resolve();
   private readonly activeRuns = new Map<string, Promise<string>>();
@@ -1870,6 +1942,74 @@ export class ChatGptBrowserWorker {
 
   get appName(): string {
     return this.config.appName;
+  }
+
+  hasOpenManagedBrowser(): boolean {
+    return this.config.browserHost === "managed-chrome"
+      && (this.browser !== undefined || this.managedBrowserReady !== undefined);
+  }
+
+  private cancelManagedBrowserIdleClose(): void {
+    if (this.idleCloseTimer) {
+      clearTimeout(this.idleCloseTimer);
+      this.idleCloseTimer = undefined;
+    }
+  }
+
+  private scheduleManagedBrowserIdleClose(): void {
+    if (this.config.browserHost !== "managed-chrome") return;
+    const idleTimeoutMs = (this.config.browserIdleTimeoutSec ?? 0) * 1000;
+    if (idleTimeoutMs <= 0) return;
+    this.cancelManagedBrowserIdleClose();
+    if (this.activeRuns.size > 0 || this.activeMaintenanceCount > 0) return;
+    if (!this.browser && !this.managedBrowserReady) return;
+    this.idleCloseTimer = setTimeout(() => {
+      this.idleCloseTimer = undefined;
+      void this.closeIdleManagedBrowser();
+    }, idleTimeoutMs);
+    this.idleCloseTimer.unref?.();
+  }
+
+  private async closeIdleManagedBrowser(): Promise<void> {
+    if (this.config.browserHost !== "managed-chrome") return;
+    if (this.activeRuns.size > 0 || this.activeMaintenanceCount > 0) return;
+    if (this.idleCloseInFlight) {
+      await this.idleCloseInFlight;
+      return;
+    }
+    const pendingOpen = this.managedBrowserReady;
+    const browser = this.browser;
+    if (!browser && !pendingOpen) return;
+    const closing = (async () => {
+      let target = browser;
+      if (!target && pendingOpen) {
+        try {
+          target = (await pendingOpen).browser;
+        } catch {
+          return;
+        }
+      }
+      if (this.activeRuns.size > 0 || this.activeMaintenanceCount > 0) return;
+      if (this.browser === target) this.browser = undefined;
+      if (this.managedBrowserReady === pendingOpen) this.managedBrowserReady = undefined;
+      this.context = undefined;
+      this.page = undefined;
+      if (!target) return;
+      console.info(
+        `[chatgpt-web] closing idle managed browser after ${this.config.browserIdleTimeoutSec}s to release memory`,
+      );
+      await target.close().catch(error => {
+        console.warn(
+          `[chatgpt-web] failed to close idle managed browser: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    })();
+    this.idleCloseInFlight = closing;
+    try {
+      await closing;
+    } finally {
+      if (this.idleCloseInFlight === closing) this.idleCloseInFlight = undefined;
+    }
   }
 
   /**
@@ -1937,10 +2077,14 @@ export class ChatGptBrowserWorker {
     if (useHelper) {
       this.launcherHelper ??= new LauncherBrowserHelperClient(this.config);
     }
+    this.cancelManagedBrowserIdleClose();
     const run = Promise.resolve().then(() => useHelper ? this.launcherHelper!.run(turn) : this.runExclusive(turn));
     this.activeRuns.set(turn.traceId, run);
     void run.finally(() => {
       if (this.activeRuns.get(turn.traceId) === run) this.activeRuns.delete(turn.traceId);
+      if (this.activeRuns.size === 0 && this.activeMaintenanceCount === 0) {
+        this.scheduleManagedBrowserIdleClose();
+      }
     }).catch(() => {});
     return run;
   }
@@ -1979,17 +2123,27 @@ export class ChatGptBrowserWorker {
   }
 
   private enqueueMaintenance<T>(name: string, action: () => Promise<T>): Promise<T> {
-    const operation = this.maintenanceTail.then(() => {
+    const operation = this.maintenanceTail.then(async () => {
       if (this.activeRuns.size > 0) {
         throw new Error(`ChatGPT ${name} requires all browser turns to finish`);
       }
-      return action();
+      this.activeMaintenanceCount += 1;
+      this.cancelManagedBrowserIdleClose();
+      try {
+        return await action();
+      } finally {
+        this.activeMaintenanceCount -= 1;
+        if (this.activeRuns.size === 0 && this.activeMaintenanceCount === 0) {
+          this.scheduleManagedBrowserIdleClose();
+        }
+      }
     });
     this.maintenanceTail = operation.then(() => undefined, () => undefined);
     return operation;
   }
 
   async close(): Promise<void> {
+    this.cancelManagedBrowserIdleClose();
     if (this.launcherHelper) {
       const helper = this.launcherHelper;
       this.launcherHelper = undefined;
@@ -1997,6 +2151,7 @@ export class ChatGptBrowserWorker {
     }
     await Promise.allSettled([...this.activeRuns.values()]);
     await this.maintenanceTail;
+    if (this.idleCloseInFlight) await this.idleCloseInFlight;
     const browser = this.browser;
     this.browser = undefined;
     this.context = undefined;
@@ -2076,22 +2231,23 @@ export class ChatGptBrowserWorker {
       this.page = connection.page;
       return this.page;
     }
-    if (!existsSync(this.config.storageStatePath) || !existsSync(loginVerificationMarkerPath(this.config.storageStatePath))) {
-      throw new Error(`ChatGPT web login state is missing: ${this.config.storageStatePath}`);
-    }
-    if (!existsSync(this.config.chromeExecutablePath)) {
-      throw new Error(`Configured Chrome executable does not exist: ${this.config.chromeExecutablePath}`);
-    }
-    this.browser = await chromium.launch({
-      executablePath: this.config.chromeExecutablePath,
-      headless: !this.config.headed,
-    });
-    this.context = await this.browser.newContext({ storageState: this.config.storageStatePath });
-    this.page = await this.context.newPage();
+    const { context } = await this.ensureManagedBrowser();
+    this.page = await context.newPage();
     return this.page;
   }
 
+  private async launchManagedChromium(): Promise<Browser> {
+    const args = managedChromeLaunchArgs(this.config.lowMemoryMode === true, this.config.headed);
+    return await chromium.launch({
+      executablePath: this.config.chromeExecutablePath,
+      headless: !this.config.headed,
+      ...(args.length > 0 ? { args } : {}),
+    });
+  }
+
   private async ensureManagedBrowser(): Promise<{ browser: Browser; context: BrowserContext }> {
+    this.cancelManagedBrowserIdleClose();
+    if (this.idleCloseInFlight) await this.idleCloseInFlight;
     if (this.managedBrowserReady) return this.managedBrowserReady;
     const opening = (async () => {
       if (!existsSync(this.config.storageStatePath) || !existsSync(loginVerificationMarkerPath(this.config.storageStatePath))) {
@@ -2100,9 +2256,14 @@ export class ChatGptBrowserWorker {
       if (!existsSync(this.config.chromeExecutablePath)) {
         throw new Error(`Configured Chrome executable does not exist: ${this.config.chromeExecutablePath}`);
       }
-      const browser = await chromium.launch({
-        executablePath: this.config.chromeExecutablePath,
-        headless: !this.config.headed,
+      const browser = await this.launchManagedChromium();
+      browser.once("disconnected", () => {
+        if (this.browser === browser) {
+          this.browser = undefined;
+          this.context = undefined;
+          this.page = undefined;
+        }
+        if (this.managedBrowserReady === opening) this.managedBrowserReady = undefined;
       });
       const context = await browser.newContext({ storageState: this.config.storageStatePath });
       this.browser = browser;

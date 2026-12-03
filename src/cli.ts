@@ -68,6 +68,11 @@ Setup options:
   --chrome PATH                Google Chrome/Chromium executable used for account login
   --browser-host-descriptor PATH
                                Use the embedded launcher browser described by this owner-only file
+  --headless                   Run managed Chrome headlessly without a visible window
+  --headed                     Run managed Chrome with a visible window (default)
+  --low-memory                 Enable low-memory Chromium flags, disable predictions, fresh turns, and 120s idle close
+  --standard-memory            Restore standard browser memory settings
+  --browser-idle-timeout-sec N Close idle managed Chrome after N seconds (0 disables auto-close)
   --refresh-account-capabilities
                                Re-read the authenticated account's available Web models
   --tunnel-id ID               Existing OpenAI tunnel id (full mode)
@@ -305,6 +310,21 @@ async function setupCommand(args: string[]): Promise<void> {
   const browserHostDescriptorPath = takeOption(args, "--browser-host-descriptor");
   if (chrome) options.chromeExecutablePath = chrome;
   if (browserHostDescriptorPath) options.browserHostDescriptorPath = browserHostDescriptorPath;
+  const headless = takeFlag(args, "--headless");
+  const headed = takeFlag(args, "--headed");
+  if (headless && headed) throw new Error("Choose --headless or --headed");
+  if (headless || headed) options.headed = headed;
+  const lowMemory = takeFlag(args, "--low-memory");
+  const standardMemory = takeFlag(args, "--standard-memory");
+  if (lowMemory && standardMemory) throw new Error("Choose --low-memory or --standard-memory");
+  if (lowMemory || standardMemory) options.lowMemoryMode = lowMemory;
+  const idleTimeoutRaw = takeOption(args, "--browser-idle-timeout-sec");
+  if (idleTimeoutRaw !== undefined) {
+    if (!/^\d+$/.test(idleTimeoutRaw)) {
+      throw new Error("--browser-idle-timeout-sec must be a non-negative integer");
+    }
+    options.browserIdleTimeoutSec = Number(idleTimeoutRaw);
+  }
   options.refreshAccountCapabilities = takeFlag(args, "--refresh-account-capabilities");
   if (tunnelId) options.tunnelId = tunnelId;
   if (runtimeKeyFile) options.runtimeKeyFile = runtimeKeyFile;
@@ -382,6 +402,12 @@ async function setupCommand(args: string[]): Promise<void> {
   const result = await setup(options);
   stdout.write(`Setup complete: ${result.mode}\n`);
   stdout.write(`Config: ${result.configPath}\n`);
+  if (!result.serviceLoaded && !options.browserHostDescriptorPath) {
+    stdout.write("Start the daemon in the foreground with: codex-chatgpt-web serve\n");
+    if (result.mode === "full") {
+      stdout.write("In full mode, also start the tunnel with: codex-chatgpt-web tunnel start\n");
+    }
+  }
   if (result.connectorSetupRequired) {
     stdout.write("One account-level step remains: attach the tunnel to the ChatGPT connector named in config.\n");
     stdout.write("Open: https://chatgpt.com/#settings/Plugins\n");

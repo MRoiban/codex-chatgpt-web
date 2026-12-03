@@ -23,6 +23,8 @@ const {
   MANUAL_SUBMIT_TIMEOUT_MS,
   navigationErrorForLog,
   navigationOriginForLog,
+  resolveMaxBrowserTabs,
+  resolveRetainedTabTtlMs,
 } = require("../electron/browser-host.cjs");
 
 function scriptEvents() {
@@ -4374,4 +4376,57 @@ test("off-on-off fresh conversation changes retire completed history before it c
     assert.equal(state[property], false);
     assert.equal(fixture.turnTabs.get(manual.id), manual);
   }
+});
+
+test("low-memory env helpers configure launcher tab limit and retained tab TTL", () => {
+  assert.equal(resolveMaxBrowserTabs({}), 5);
+  assert.equal(resolveMaxBrowserTabs({ CODEX_CHATGPT_WEB_LOW_MEMORY: "1" }), 2);
+  assert.equal(resolveMaxBrowserTabs({ CODEX_CHATGPT_WEB_MAX_BROWSER_TABS: "1" }), 1);
+  assert.equal(resolveMaxBrowserTabs({ CODEX_CHATGPT_WEB_LOW_MEMORY: "1", CODEX_CHATGPT_WEB_MAX_BROWSER_TABS: "3" }), 3);
+  assert.equal(resolveMaxBrowserTabs({ CODEX_CHATGPT_WEB_MAX_BROWSER_TABS: "99" }), 5);
+
+  assert.equal(resolveRetainedTabTtlMs({}), 30 * 60 * 1000);
+  assert.equal(resolveRetainedTabTtlMs({ CODEX_CHATGPT_WEB_LOW_MEMORY: "1" }), 2 * 60 * 1000);
+  assert.equal(resolveRetainedTabTtlMs({ CODEX_CHATGPT_WEB_RETAINED_TAB_TTL_SEC: "0" }), 0);
+  assert.equal(resolveRetainedTabTtlMs({ CODEX_CHATGPT_WEB_RETAINED_TAB_TTL_SEC: "45" }), 45_000);
+});
+
+test("retainedTabTtlMs=0 releases completed and failed automatic tabs immediately on endTurn", () => {
+  const removed = [];
+  const makeTab = (id, traceId) => ({
+    id,
+    traceId,
+    helperPid: 4242,
+    status: "running",
+    interactionMode: "automatic",
+    conversationKey: "c".repeat(64),
+    connectorIdentity: "Codex Native2",
+    connectorBound: true,
+    bootstrapReady: true,
+    view: { webContents: { isDestroyed: () => false, setBackgroundThrottling() {} } },
+  });
+  const completedTab = makeTab("t1", "trace-1");
+  const failedTab = makeTab("t2", "trace-2");
+  const host = Object.assign(Object.create(BrowserHost.prototype), {
+    retainedTabTtlMs: 0,
+    turnTabs: new Map([[completedTab.id, completedTab], [failedTab.id, failedTab]]),
+    closedTurnOwners: new Map(),
+    userCancelledTurnOwners: new Map(),
+    logger: { info() {}, warn() {}, error() {} },
+    syncPowerSaveBlocker() {},
+    hide() {},
+    removeTurnTab(tab, abortRunning) {
+      removed.push({ id: tab.id, abortRunning });
+      this.turnTabs.delete(tab.id);
+    },
+  });
+
+  host.endTurn("trace-1", 4242, "completed", true, "", true, true);
+  host.endTurn("trace-2", 4242, "failed", true, "boom", false, false);
+
+  assert.deepEqual(removed, [
+    { id: "t1", abortRunning: false },
+    { id: "t2", abortRunning: false },
+  ]);
+  assert.equal(host.turnTabs.size, 0);
 });

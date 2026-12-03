@@ -126,6 +126,10 @@ export interface AppConfig {
   zeroRiskProEnabled: boolean;
   /** Optional adapter-silence budget for the Responses watchdog. */
   stallTimeoutSec?: number;
+  /** Reduce browser memory footprint (low-memory Chromium flags and idle teardown defaults). */
+  lowMemoryMode?: boolean;
+  /** Close the managed Chrome process after this many idle seconds (0 disables auto-close). */
+  browserIdleTimeoutSec?: number;
   autoApproveToolCalls: boolean;
   controlToken: string;
   runtimeCommand: string[];
@@ -546,6 +550,13 @@ function parseConfig(value: unknown, path: string): AppConfig {
     && (!Number.isFinite(parsed.stallTimeoutSec) || parsed.stallTimeoutSec <= 0)) {
     throw new Error(`Invalid stallTimeoutSec in ${path}`);
   }
+  if (parsed.lowMemoryMode !== undefined && typeof parsed.lowMemoryMode !== "boolean") {
+    throw new Error(`Invalid lowMemoryMode in ${path}`);
+  }
+  if (parsed.browserIdleTimeoutSec !== undefined
+    && (!Number.isInteger(parsed.browserIdleTimeoutSec) || parsed.browserIdleTimeoutSec < 0)) {
+    throw new Error(`Invalid browserIdleTimeoutSec in ${path}`);
+  }
   const solAvailable = parsed.solAvailable !== false;
   const proAvailable = parsed.proAvailable === true;
   if (parsed.experimentalSkillAttachments !== undefined && typeof parsed.experimentalSkillAttachments !== "boolean") {
@@ -642,6 +653,8 @@ export function providerConfig(config: AppConfig): CodexProviderConfig {
       threadEnvironmentStatePath: join(getConfigDir(), "runtime", "thread-environments.json"),
       lunaCheckpointStatePath: join(getConfigDir(), "runtime", "luna-checkpoints.json"),
       headed: config.headed,
+      ...(config.lowMemoryMode === true ? { lowMemoryMode: true } : {}),
+      ...(config.browserIdleTimeoutSec !== undefined ? { browserIdleTimeoutSec: config.browserIdleTimeoutSec } : {}),
       localToolsEnabled: config.mode === "full",
       solAvailable: manual ? false : config.solAvailable,
       extraHighAvailable: !manual && config.extraHighAvailable === true,

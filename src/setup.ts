@@ -50,6 +50,9 @@ export interface SetupOptions {
   port?: number;
   chromeExecutablePath?: string;
   browserHostDescriptorPath?: string;
+  headed?: boolean;
+  lowMemoryMode?: boolean;
+  browserIdleTimeoutSec?: number;
   refreshAccountCapabilities?: boolean;
   forceLogin?: boolean;
   autoApproveToolCalls?: boolean;
@@ -146,6 +149,8 @@ function meaningfulRuntimeChange(before: AppConfig, after: AppConfig): boolean {
     storageStatePath: before.storageStatePath,
     brokerSocketPath: before.brokerSocketPath,
     headed: before.headed,
+    lowMemoryMode: before.lowMemoryMode === true,
+    browserIdleTimeoutSec: before.browserIdleTimeoutSec,
     solAvailable: before.solAvailable,
     extraHighAvailable: before.extraHighAvailable,
     proAvailable: before.proAvailable,
@@ -178,6 +183,8 @@ function meaningfulRuntimeChange(before: AppConfig, after: AppConfig): boolean {
     storageStatePath: after.storageStatePath,
     brokerSocketPath: after.brokerSocketPath,
     headed: after.headed,
+    lowMemoryMode: after.lowMemoryMode === true,
+    browserIdleTimeoutSec: after.browserIdleTimeoutSec,
     solAvailable: after.solAvailable,
     extraHighAvailable: after.extraHighAvailable,
     proAvailable: after.proAvailable,
@@ -298,6 +305,30 @@ function baseConfig(
     config.browserHost = "managed-chrome";
     delete config.browserHostDescriptorPath;
   }
+  if (options.headed !== undefined) config.headed = options.headed;
+  if (options.browserIdleTimeoutSec !== undefined) {
+    if (!Number.isInteger(options.browserIdleTimeoutSec) || options.browserIdleTimeoutSec < 0) {
+      throw new Error("--browser-idle-timeout-sec must be a non-negative integer");
+    }
+    config.browserIdleTimeoutSec = options.browserIdleTimeoutSec;
+  }
+  if (options.lowMemoryMode === true) {
+    config.lowMemoryMode = true;
+    if (options.browserIdleTimeoutSec === undefined && config.browserIdleTimeoutSec === undefined) {
+      config.browserIdleTimeoutSec = 120;
+    }
+    if (options.composerPredictionsEnabled === undefined) {
+      config.composerPredictionsEnabled = false;
+    }
+    if (options.experimentalFreshConversationPerTurn === undefined && config.browserInteractionMode !== "manual") {
+      config.experimentalFreshConversationPerTurn = true;
+    }
+  } else if (options.lowMemoryMode === false) {
+    delete config.lowMemoryMode;
+    if (options.browserIdleTimeoutSec === undefined) {
+      delete config.browserIdleTimeoutSec;
+    }
+  }
   if (options.autoApproveToolCalls !== undefined) config.autoApproveToolCalls = options.autoApproveToolCalls;
   if (options.composerPredictionsEnabled !== undefined) {
     config.composerPredictionsEnabled = options.composerPredictionsEnabled;
@@ -319,6 +350,9 @@ function baseConfig(
     config.zeroRiskProEnabled = options.zeroRiskProEnabled;
   }
   if (config.browserInteractionMode === "manual") {
+    if (options.headed === false) {
+      throw new Error("Headless mode is unavailable with Zero Risk; Zero Risk requires the visible Launcher");
+    }
     if (options.experimentalFreshConversationPerTurn === true) {
       throw new Error("Fresh browser conversations per turn is available only in automatic mode");
     }
@@ -479,12 +513,6 @@ function prepareSetup(options: SetupOptions): PreparedSetup {
   });
   delete config.purpose;
   const launcherOwned = config.browserHost === "launcher";
-  if (!launcherOwned && process.platform !== "darwin") {
-    throw new Error(
-      "Terminal-only managed Chrome setup currently requires macOS. "
-      + "Use the Codex Web GPT launcher on Windows or Linux.",
-    );
-  }
   return { existing, config, launcherOwned };
 }
 
@@ -625,9 +653,11 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
 
   if (!launcherOwned) {
     saveConfig(config);
-    installService(config);
-    if (changedWhileLoaded && options.restartService && existing) await restartService(existing);
-    await waitForProxy(config);
+    if (beforeService.supported) {
+      installService(config);
+      if (changedWhileLoaded && options.restartService && existing) await restartService(existing);
+      await waitForProxy(config);
+    }
   }
 
   let tunnelReady: boolean | null = null;
@@ -644,6 +674,9 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
       if (tunnelService.installed || tunnelService.loaded) await uninstallTunnelService();
       // Commit the inputs before acquiring a runtime. The launcher supervisor creates the
       // profile, proves readiness/MCP health, and cleans up failed startup under one owner.
+    } else if (!tunnelService.supported) {
+      if (needsProfile) await bootstrapTunnelProfile(config);
+      tunnelReady = false;
     } else {
       const needsOwnershipMigration = !tunnelService.installed || !tunnelService.loaded || !tunnelServiceDefinitionMatches(config);
       if (needsOwnershipMigration || needsProfile) {

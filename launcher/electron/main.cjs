@@ -87,6 +87,13 @@ app.setAppLogsPath(path.join(launcherUserData, "logs"));
 const stateStore = createStateStore(path.join(launcherUserData, "launcher-state.json"));
 const browserLocale = localeForEmbeddedBrowser(stateStore.read().language);
 if (browserLocale) app.commandLine.appendSwitch("lang", browserLocale);
+const LOW_MEMORY_MODE = /^(?:1|true)$/i.test((process.env.CODEX_CHATGPT_WEB_LOW_MEMORY || "").trim());
+if (/^(?:1|true)$/i.test((process.env.CODEX_CHATGPT_WEB_DISABLE_GPU || "").trim())) {
+  app.disableHardwareAcceleration();
+}
+if (LOW_MEMORY_MODE && !app.commandLine.hasSwitch("js-flags")) {
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
+}
 installProcessDiagnosticGuards({
   filePath: path.join(launcherUserData, "logs", "process-stream-errors.log"),
 });
@@ -429,7 +436,7 @@ function createWindow({ logger, stateStore, windowStatePath, startHidden }) {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
-      v8CacheOptions: "bypassHeatCheckAndEagerCompile",
+      v8CacheOptions: LOW_MEMORY_MODE ? "code" : "bypassHeatCheckAndEagerCompile",
     },
   });
   window.setMenuBarVisibility(false);
