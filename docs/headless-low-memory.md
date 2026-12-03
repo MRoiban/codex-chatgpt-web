@@ -1,29 +1,48 @@
-# Headless & Low-Memory Mode
+# CLI, Headless & Low-Memory Mode
 
 By default, the desktop Electron launcher keeps its shell, primary `WebContentsView`, and up to five ChatGPT tabs alive in memory for 30 minutes after each turn so follow-up turns can reuse them. On RAM-constrained machines, that can consume several gigabytes of memory.
 
-This fork adds first-class CLI flags, automatic idle browser teardown, low-memory Chromium flags, and Electron memory knobs.
+This fork adds a clean, batteries-included CLI with cross-platform background daemon management (`init`, `start`, `stop`, `restart`, `status`, `config`, `logs`, `models`), Chrome/Chromium auto-detection, automatic idle browser teardown, low-memory Chromium flags, and Electron memory knobs.
 
-## 1. Headless `managed-chrome` mode (no Electron launcher)
-
-Run the Responses daemon directly with Bun and a headless Chromium/Chrome executable:
+## 1. Quick Start (Headless CLI — no Electron launcher)
 
 ```bash
-# 1. Configure managed-chrome in headless + low-memory mode
-bun run src/cli.ts setup --browser-only \
-  --chrome /path/to/google-chrome \
-  --headless \
-  --low-memory \
-  --acknowledge-unofficial
+git clone https://github.com/MRoiban/codex-chatgpt-web.git
+cd codex-chatgpt-web
+bun install
+bun link # optional: puts `codex-chatgpt-web` on your PATH
 
-# (For Full mode with MCP tools, use --full --tunnel-id <ID> --runtime-key-file <PATH> instead of --browser-only)
-
-# 2. Sign in once interactively (opens a visible Chrome window only for sign-in)
-bun run src/cli.ts login
-
-# 3. Start the headless daemon
-bun run src/cli.ts serve
+# Guided setup (auto-detects Chrome/Chromium, defaults to headless + low-memory,
+# signs in to ChatGPT, connects Codex, and starts the background daemon)
+codex-chatgpt-web init
 ```
+
+Or non-interactively:
+
+```bash
+codex-chatgpt-web setup --browser-only --headless --low-memory --acknowledge-unofficial
+codex-chatgpt-web login
+codex-chatgpt-web start
+```
+
+### Everyday CLI commands
+
+```bash
+codex-chatgpt-web status                     # Daemon health, live RAM, login, Codex route, next steps
+codex-chatgpt-web start                      # Start daemon in the background (Linux / macOS / Windows)
+codex-chatgpt-web start --foreground         # Run attached to the terminal
+codex-chatgpt-web stop                       # Gracefully stop the background daemon
+codex-chatgpt-web restart                    # Restart after changing config
+codex-chatgpt-web logs -f                    # Tail/follow daemon logs
+codex-chatgpt-web models                     # List ChatGPT Web models exposed to Codex
+codex-chatgpt-web config                     # Show current settings
+codex-chatgpt-web config set headless true   # Toggle headless mode
+codex-chatgpt-web config set idle-timeout 60 # Close idle Chrome after 60s (0 disables)
+codex-chatgpt-web config set chrome auto     # Re-detect installed Chrome/Chromium/Playwright Chromium
+codex-chatgpt-web doctor                     # Deep diagnostics
+```
+
+Run `codex-chatgpt-web help <command>` (or `<command> --help`) for focused usage and examples on any command.
 
 ### What `--headless` and `--low-memory` do
 
@@ -44,10 +63,11 @@ You can override these settings at runtime without re-running `setup`:
 | `CODEX_CHATGPT_WEB_HEADLESS=1` (or `0`) | Force headless (`1`) or headed (`0`) mode for `managed-chrome`. |
 | `CODEX_CHATGPT_WEB_LOW_MEMORY=1` (or `0`) | Enable/disable low-memory Chromium flags and defaults (works for both `managed-chrome` and the Electron launcher). |
 | `CODEX_CHATGPT_WEB_BROWSER_IDLE_TIMEOUT_SEC=<N>` | Close idle `managed-chrome` after `N` seconds (`0` disables). |
+| `CODEX_CHATGPT_WEB_CHROME=/path/to/chrome` | Override auto-detected Chrome/Chromium executable path. |
 
 ### Trade-offs & caveats
 
-- **Anti-bot challenges**: `chatgpt.com` may occasionally present verification challenges to headless Chromium. If headless turns fail on a challenge, switch back to `--headed` (keeping `--low-memory` and `--browser-idle-timeout-sec` so Chrome still tears down to 0 MB when idle) or use the Electron launcher with the low-memory variables below.
+- **Anti-bot challenges**: `chatgpt.com` may occasionally present verification challenges to headless Chromium. If headless turns fail on a challenge, switch to headed mode (`codex-chatgpt-web config set headless false && codex-chatgpt-web restart`) while keeping `--low-memory` and idle teardown active so Chrome still exits to 0 MB when idle.
 - **No Zero Risk in headless mode**: Zero Risk manual mode requires the visible Electron launcher.
 
 ## 2. Low-memory tuning for the Electron launcher

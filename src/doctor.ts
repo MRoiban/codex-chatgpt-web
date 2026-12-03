@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { inspectCodexCompaction } from "./doctor-compaction";
 import { inspectCodexIntegration } from "./codex-integration";
 import { browserLoginStateExists, loginVerificationMarkerPath } from "./browser-login";
+import { readDaemonPidRecord } from "./daemon";
 import { getServiceStatus } from "./service";
 import { tunnelStatus } from "./tunnel";
 import { getTunnelServiceStatus } from "./tunnel-service";
@@ -192,7 +193,11 @@ export async function runDoctor(): Promise<DoctorReport> {
         }
       : { id: "service", status: "ok", message: "Launcher owns the background runtime" });
   } else if (!service.supported) {
-    checks.push({ id: "service", status: "warning", message: "Managed service is unavailable on this OS; keep `serve` running manually" });
+    const pidRecord = readDaemonPidRecord();
+    const running = Boolean(pidRecord && processRunning(pidRecord.pid));
+    checks.push(running
+      ? { id: "service", status: "ok", message: `Background daemon is running (pid ${pidRecord!.pid})` }
+      : { id: "service", status: "warning", message: "Background daemon is not running; start it with `codex-chatgpt-web start`" });
   } else if (!service.installed || !service.loaded) {
     checks.push({ id: "service", status: "error", message: "macOS background service is not installed and loaded" });
   } else {

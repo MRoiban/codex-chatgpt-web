@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { AppConfig, BrowserInteractionMode, RuntimeMode, SubagentProtocol } from "./config";
+import { resolveInitialChromeExecutable } from "./chrome-discovery";
 import {
   currentRuntimeCommand,
   defaultBrokerEndpoint,
@@ -296,7 +297,11 @@ function baseConfig(
     if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65_535) throw new Error("--port must be an integer from 1 to 65535");
     config.port = options.port;
   }
-  if (options.chromeExecutablePath) config.chromeExecutablePath = options.chromeExecutablePath;
+  if (options.chromeExecutablePath) {
+    config.chromeExecutablePath = options.chromeExecutablePath;
+  } else if (!options.browserHostDescriptorPath && (!existing || !existsSync(config.chromeExecutablePath))) {
+    config.chromeExecutablePath = resolveInitialChromeExecutable();
+  }
   if (options.browserHostDescriptorPath) {
     config.browserHost = "launcher";
     config.browserHostDescriptorPath = options.browserHostDescriptorPath;

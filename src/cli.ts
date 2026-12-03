@@ -30,74 +30,71 @@ import { installRuntimeKeyBytes, managedRuntimeKeyPath, stopTunnel, tunnelStatus
 import { getTunnelServiceStatus, restartTunnelService, startTunnelService, stopTunnelService, uninstallTunnelService } from "./tunnel-service";
 import { VERSION } from "./version";
 import { runDevCommand } from "./dev-chat/cli";
+import {
+  COMMAND_HELP,
+  configCommand,
+  initCommand,
+  logsCommand,
+  modelsCommand,
+  restartCommand,
+  startCommand,
+  statusCommand,
+  stopCommand,
+  type PromptHelpers,
+} from "./cli-commands";
+import { stopBackgroundDaemon } from "./daemon";
 
 const HELP = `codex-chatgpt-web ${VERSION}
+Use your ChatGPT Web models natively in Codex — headlessly with low RAM.
 
-Focused ChatGPT web-backed models for the native Codex harness.
+Quick start:
+  codex-chatgpt-web init                     Guided setup (auto-detects Chrome, headless + low-memory)
+  codex-chatgpt-web start                    Start background daemon
+  codex-chatgpt-web status                   Check health, memory, login, and Codex route
 
-Usage:
-  codex-chatgpt-web setup --browser-only [options]
-  codex-chatgpt-web setup --full --tunnel-id ID --runtime-key-file PATH [options]
-  codex-chatgpt-web login
-  codex-chatgpt-web doctor [--json]
-  codex-chatgpt-web route <status|connect|disconnect>
-  codex-chatgpt-web subagents <status|compatibility-v1|native>
-  codex-chatgpt-web browser check
-  codex-chatgpt-web dev launcher
-  codex-chatgpt-web dev status [--json]
-  codex-chatgpt-web dev setup <--browser-only|--full> [options]
-  codex-chatgpt-web dev chat NAME [--model MODEL] [MESSAGE]
-  codex-chatgpt-web dev list
-  codex-chatgpt-web serve
-  codex-chatgpt-web mcp [--broker-socket PATH]
-  codex-chatgpt-web service <status|install|start|restart|stop|cancel-turns>
-  codex-chatgpt-web tunnel <status|start|restart|stop|key-import>
-  codex-chatgpt-web open <tunnels|runtime-keys|connectors>
-  codex-chatgpt-web uninstall --yes
+Everyday commands:
+  init [options]                             Interactive quick-start wizard
+  start [--foreground|-f]                    Start the daemon (background by default)
+  stop [--force]                             Stop the running daemon
+  restart [--force]                          Restart the daemon
+  status [--json]                            Show daemon, browser, login, and route status
+  config [get|set <key> <value>|path|--json] View or update settings (headless, low-memory, idle-timeout, ...)
+  logs [-n LINES] [-f|--follow] [--path]     View or follow daemon logs
+  models [--json]                            List ChatGPT Web models exposed to Codex
+  login                                      Sign in to ChatGPT in a browser window
+  doctor [--json]                            Run full diagnostic checks
+  uninstall [--yes] [--keep-data]            Disconnect Codex and remove installation
 
-Setup options:
-  --browser-only               Account-eligible Web models, full context/images, no local tools or tunnel
-  --full                       Account-eligible Web models with tools through the configured connector
-  --automatic-browser-interaction
-                               Send prompts and read ChatGPT state through browser automation (default)
-  --zero-risk-browser-interaction
-                               Full mode: select, paste, and send in the launcher yourself
-  --zero-risk-pro              Zero Risk: also install the explicit Pro-sized model row
-  --zero-risk-default          Zero Risk: install only the default model row
-  --port NUMBER                Loopback Responses port (default: 17841)
-  --chrome PATH                Google Chrome/Chromium executable used for account login
-  --browser-host-descriptor PATH
-                               Use the embedded launcher browser described by this owner-only file
-  --headless                   Run managed Chrome headlessly without a visible window
-  --headed                     Run managed Chrome with a visible window (default)
-  --low-memory                 Enable low-memory Chromium flags, disable predictions, fresh turns, and 120s idle close
-  --standard-memory            Restore standard browser memory settings
-  --browser-idle-timeout-sec N Close idle managed Chrome after N seconds (0 disables auto-close)
-  --refresh-account-capabilities
-                               Re-read the authenticated account's available Web models
-  --tunnel-id ID               Existing OpenAI tunnel id (full mode)
-  --runtime-key-file PATH      File containing a Tunnels Read+Use runtime key
-  --replace-codex-route        Reversibly replace existing Responses or Voice route settings
-  --subagent-protocol MODE     compatibility-v1 (default) or native (advanced)
-  --restart-service            Explicitly restart this project's daemon after an update
-  --login                      Refresh the stored ChatGPT login even if one exists
-  --auto-approve-tool-calls    Opt in to per-call browser clicks on "Allow once" prompts
-  --bigger-context             Enable experimental adaptive 1/2/6-message context
-  --fresh-conversation         Start each automatic turn in a fresh browser chat
-  --retained-conversation      Reuse the browser chat between turns (default)
-  --temporary-chats            Use Temporary Chat for new task conversations (default)
-  --ordinary-chats             Keep new task conversations in ChatGPT history
-  --composer-predictions       Enable next-message suggestions using GPT-6 Sol Medium (default)
-  --no-composer-predictions    Disable next-message suggestions for Web models
-  --skill-attachments         Experimental selected skills as text attachments
-  --inline-skills             Keep selected skills inline (default)
-  --standard-context           Disable experimental multi-message context
-  --acknowledge-unofficial     Accept the one-time unofficial-browser-automation notice
+Advanced commands:
+  setup --browser-only|--full [options]      Non-interactive / scriptable setup
+  serve                                      Run the Responses proxy in the foreground
+  route <status|connect|disconnect>          Manage Codex's openai_base_url route
+  subagents <status|compatibility-v1|native> Manage subagent protocol
+  browser check                              Verify Playwright can launch Chrome
+  service <status|install|start|restart|stop|cancel-turns>
+  tunnel <status|start|restart|stop|key-import>
+  open <tunnels|runtime-keys|connectors>     Open OpenAI / ChatGPT setup pages
+  mcp [--broker-socket PATH]                 Run stdio MCP bridge server
+  dev <launcher|status|setup|chat|list>      Isolated DEV harness
 
-Global:
-  --home PATH                  Override ~/.codex-chatgpt-web
-  -h, --help
-  -v, --version
+Common setup options (run \`codex-chatgpt-web help setup\` for details):
+  --browser-only / --full                    Chat-only vs local MCP tools via OpenAI Tunnel
+  --headless / --headed                      Run managed Chrome headlessly or visibly
+  --low-memory / --standard-memory           Low-memory Chromium flags, 120s idle close, fresh turns
+  --browser-idle-timeout-sec N               Close idle managed Chrome after N seconds (0 disables)
+  --chrome PATH                              Chrome/Chromium executable (auto-detected if omitted)
+  --port NUMBER                              Loopback port (default: 17841)
+  --temporary-chats / --ordinary-chats       Temporary Chat (default) vs saved ChatGPT history
+  --fresh-conversation / --retained-conversation
+  --composer-predictions / --no-composer-predictions
+  --bigger-context / --standard-context
+  --auto-approve-tool-calls                  Auto-click "Allow once" for MCP tool calls
+  --acknowledge-unofficial                   Accept the one-time unofficial-automation notice
+
+Global options:
+  --home PATH                                Override ~/.codex-chatgpt-web
+  -h, --help                                 Show help (also: \`codex-chatgpt-web help <command>\`)
+  -v, --version                              Print version
 `;
 
 function takeOption(args: string[], name: string): string | undefined {
@@ -116,11 +113,13 @@ function takeFlag(args: string[], name: string): boolean {
   return true;
 }
 
-async function confirm(question: string): Promise<boolean> {
-  if (!stdin.isTTY || !stdout.isTTY) return false;
+async function confirm(question: string, defaultYes = false): Promise<boolean> {
+  if (!stdin.isTTY || !stdout.isTTY) return defaultYes;
   const reader = createInterface({ input: stdin, output: stdout });
   try {
-    const answer = (await reader.question(`${question} [y/N] `)).trim().toLowerCase();
+    const suffix = defaultYes ? "[Y/n]" : "[y/N]";
+    const answer = (await reader.question(`${question} ${suffix} `)).trim().toLowerCase();
+    if (!answer) return defaultYes;
     return answer === "y" || answer === "yes";
   } finally {
     reader.close();
@@ -403,10 +402,7 @@ async function setupCommand(args: string[]): Promise<void> {
   stdout.write(`Setup complete: ${result.mode}\n`);
   stdout.write(`Config: ${result.configPath}\n`);
   if (!result.serviceLoaded && !options.browserHostDescriptorPath) {
-    stdout.write("Start the daemon in the foreground with: codex-chatgpt-web serve\n");
-    if (result.mode === "full") {
-      stdout.write("In full mode, also start the tunnel with: codex-chatgpt-web tunnel start\n");
-    }
+    stdout.write("Start the background daemon with: codex-chatgpt-web start\n");
   }
   if (result.connectorSetupRequired) {
     stdout.write("One account-level step remains: attach the tunnel to the ChatGPT connector named in config.\n");
@@ -565,6 +561,9 @@ async function openCommand(args: string[]): Promise<void> {
   if (process.platform === "darwin") {
     const result = runCommand("open", [url]);
     if (result.status !== 0) throw new Error(result.stderr.trim() || `Could not open ${url}`);
+  } else if (process.platform === "linux" && process.env.DISPLAY) {
+    const result = runCommand("xdg-open", [url]);
+    if (result.status !== 0) stdout.write(`${url}\n`);
   } else {
     stdout.write(`${url}\n`);
   }
@@ -589,7 +588,10 @@ async function uninstallCommand(args: string[]): Promise<void> {
     throw new Error("Service exists but configuration is missing; refusing an unverifiable uninstall");
   }
   const launcherRuntimeStopped = config?.browserHost === "launcher" && launcherControl;
-  if (config && process.platform === "darwin" && !launcherRuntimeStopped) await assertServiceIdle(config);
+  if (config && !launcherRuntimeStopped) {
+    if (process.platform === "darwin") await assertServiceIdle(config);
+    else await stopBackgroundDaemon(config);
+  }
   if (config?.mode === "full" && !launcherRuntimeStopped) {
     if (process.platform === "darwin") await uninstallTunnelService();
     stopTunnel(config);
@@ -600,26 +602,53 @@ async function uninstallCommand(args: string[]): Promise<void> {
   stdout.write(keepData ? "Uninstalled; private application data was preserved.\n" : "Uninstalled and removed private application data.\n");
 }
 
+const PROMPT_HELPERS: PromptHelpers = {
+  confirm,
+  prompt,
+  secretPrompt,
+  takeFlag,
+  takeOption,
+  assertNoArgs,
+};
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const home = takeOption(args, "--home");
   if (home) process.env.CODEX_CHATGPT_WEB_HOME = home;
-  if (takeFlag(args, "--help") || takeFlag(args, "-h")) {
+  const firstArg = args[0];
+  if (!firstArg || firstArg === "--help" || firstArg === "-h") {
     stdout.write(HELP);
     return;
   }
-  if (takeFlag(args, "--version") || takeFlag(args, "-v")) {
+  if (firstArg === "--version" || firstArg === "-v") {
     stdout.write(`${VERSION}\n`);
     return;
   }
-  const command = args.shift() ?? "help";
+  const command = args.shift()!;
   if (command === "dev" && home) {
     throw new Error("--home does not apply to DEV mode; use CODEX_WEB_GPT_DEV_HOME for an explicit isolated DEV profile");
   }
-  if (command === "help") stdout.write(HELP);
+  if (command === "help") {
+    const topic = args.shift();
+    if (topic && COMMAND_HELP[topic]) stdout.write(COMMAND_HELP[topic]!);
+    else stdout.write(HELP);
+    return;
+  }
+  if (command !== "dev" && (takeFlag(args, "--help") || takeFlag(args, "-h"))) {
+    stdout.write(COMMAND_HELP[command] ?? HELP);
+    return;
+  }
+  if (command === "init") await initCommand(args, PROMPT_HELPERS);
+  else if (command === "start") await startCommand(args, PROMPT_HELPERS);
+  else if (command === "stop") await stopCommand(args, PROMPT_HELPERS);
+  else if (command === "restart") await restartCommand(args, PROMPT_HELPERS);
+  else if (command === "status") await statusCommand(args, PROMPT_HELPERS);
+  else if (command === "config") await configCommand(args, PROMPT_HELPERS);
+  else if (command === "logs") await logsCommand(args, PROMPT_HELPERS);
+  else if (command === "models") await modelsCommand(args, PROMPT_HELPERS);
   else if (command === "setup") await setupCommand(args);
   else if (command === "login") await loginCommand(args);
-  else if (command === "doctor" || command === "status") await doctorCommand(args);
+  else if (command === "doctor") await doctorCommand(args);
   else if (command === "route") await routeCommand(args);
   else if (command === "subagents") await subagentsCommand(args);
   else if (command === "browser") {
@@ -656,7 +685,7 @@ async function main(): Promise<void> {
   else if (command === "tunnel") await tunnelCommand(args);
   else if (command === "open") await openCommand(args);
   else if (command === "uninstall") await uninstallCommand(args);
-  else throw new Error(`Unknown command: ${command}\n\n${HELP}`);
+  else throw new Error(`Unknown command: ${command}\nRun \`codex-chatgpt-web --help\` to see available commands.`);
 }
 
 main().catch(error => {

@@ -23,7 +23,14 @@
     "LICENSES"
   ],
   "scripts": {
-    "start": "bun run src/cli.ts serve",
+    "cli": "bun run src/cli.ts",
+    "init": "bun run src/cli.ts init",
+    "start": "bun run src/cli.ts start",
+    "stop": "bun run src/cli.ts stop",
+    "restart": "bun run src/cli.ts restart",
+    "status": "bun run src/cli.ts status",
+    "logs": "bun run src/cli.ts logs",
+    "serve": "bun run src/cli.ts serve",
     "setup": "bun run src/cli.ts setup",
     "doctor": "bun run src/cli.ts doctor",
     "dev:launcher": "bun run src/cli.ts dev launcher",
