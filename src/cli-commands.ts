@@ -1,13 +1,21 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
-import { browserLoginStateExists } from "./browser-login";
+import { browserLoginStateExists, loginToChatGpt } from "./browser-login";
 import { availableChatGptWebModelRoutes, chatGptWebRouteEfforts, resolveChatGptWebContextLimits } from "./chatgpt-web-models";
 import { autoDetectChromeExecutable, discoverChromeExecutables } from "./chrome-discovery";
 import { badge, formatDuration, formatKeyValueRows, style } from "./cli-ui";
-import { inspectCodexIntegration } from "./codex-integration";
+import { getCodexConfigPath, inspectCodexIntegration, uninstallCodexIntegration } from "./codex-integration";
+import { readJournal } from "./codex-integration-journal";
 import type { AppConfig } from "./config";
-import { getConfigDir, getConfigPath, loadConfig, saveConfig } from "./config";
+import { atomicWriteFile, getConfigDir, getConfigPath, loadConfig, loadConfigForSetup, saveConfig } from "./config";
+import {
+  importChatGptSession,
+  isHeadlessEnvironment,
+  readAllStdin,
+  runRemoteWebLogin,
+  type LoginPlanTier,
+} from "./remote-login";
 import {
   daemonLogPath,
   followLogFile,
@@ -48,6 +56,8 @@ Options:
   --browser-idle-timeout-sec N Close idle browser after N seconds (default: 120)
   --tunnel-id ID               OpenAI tunnel ID (full mode)
   --runtime-key-file PATH      Tunnel runtime key file (full mode)
+  --codex-home PATH            Target a specific CODEX_HOME directory
+  --switch-codex-home          Cleanly migrate an existing Codex journal to the active CODEX_HOME
   --no-start                   Configure only; do not start the background daemon
   --yes                        Accept prompts non-interactively using defaults
 
@@ -144,10 +154,26 @@ Common options:
   --port NUMBER                Loopback port (default: 17841)
   --acknowledge-unofficial     Skip interactive unofficial-automation prompt
 `,
-  login: `Usage: codex-chatgpt-web login
+  login: `Usage:
+  codex-chatgpt-web login                                  Auto-selects desktop Chrome or headless login
+  codex-chatgpt-web login --web [--host HOST] [--port N]   Remote login portal for another device's browser
+  codex-chatgpt-web login --import [FILE] [--skip-verify]  Import cookies, DevTools cURL, or storage-state.json
+  codex-chatgpt-web login --export FILE                    Export current storage-state.json to copy to a server
 
-Open a browser window to sign in to ChatGPT and save the verified session state
-for managed-chrome mode.
+Headless / SSH server options:
+  --web                        Start a token-protected web portal (use over SSH -L or --host 0.0.0.0)
+  --host HOST                  Bind address for --web portal (default: 127.0.0.1)
+  --port PORT                  Port for --web portal (default: 17842)
+  --import [FILE]              Import from FILE, stdin, or interactive paste (cURL / Cookie header / JSON)
+  --skip-verify                Save imported session without running headless verification
+  --plan <luna|plus|pro>       Account tier when --skip-verify is used (default: plus)
+  --export FILE                Write saved storage-state.json to FILE (mode 0600)
+
+Examples:
+  codex-chatgpt-web login --web
+  codex-chatgpt-web login --web --host 0.0.0.0 --port 17842
+  codex-chatgpt-web login --import
+  codex-chatgpt-web login --import ./storage-state.json
 `,
   doctor: `Usage: codex-chatgpt-web doctor [--json]
 
@@ -703,6 +729,178 @@ export async function modelsCommand(args: string[], helpers: PromptHelpers): Pro
   stdout.write(`\n${style.dim("Select any of these in Codex's native model picker.")}\n`);
 }
 
+async function interactiveTerminalImport(
+  config: AppConfig,
+  helpers: PromptHelpers,
+  options: { fileArg?: string; skipVerify?: boolean; planTier?: LoginPlanTier } = {},
+) {
+  let raw = "";
+  if (options.fileArg && options.fileArg !== "-") {
+    if (!existsSync(options.fileArg)) {
+      throw new Error(`Session file does not exist: ${options.fileArg}`);
+    }
+    raw = readFileSync(options.fileArg, "utf8");
+  } else if (!stdin.isTTY) {
+    raw = await readAllStdin();
+  } else {
+    stdout.write(`\n${style.bold("Import ChatGPT Session in Terminal")}\n`);
+    stdout.write("  1. Open https://chatgpt.com in a browser on any device and sign in.\n");
+    stdout.write("  2. Open DevTools -> Network -> click any chatgpt.com request -> right-click -> Copy as cURL\n");
+    stdout.write("     (or copy the Cookie header, Cookie-Editor JSON, or a Playwright storage-state.json).\n");
+    stdout.write("  3. Paste it below (single line, or pass a file path with `--import /path/to/file.json`):\n\n");
+    raw = await helpers.prompt("Paste cURL / Cookie header / JSON: ");
+  }
+
+  let skipVerify = options.skipVerify === true;
+  let planTier: LoginPlanTier = options.planTier ?? "plus";
+  try {
+    return await importChatGptSession(config, raw, { skipVerify, planTier });
+  } catch (error) {
+    if (!skipVerify && stdin.isTTY && stdout.isTTY) {
+      stdout.write(`\n${badge("warn", "verification failed")} ${error instanceof Error ? error.message : String(error)}\n`);
+      const saveAnyway = await helpers.confirm(
+        "Headless verification failed (often due to a web challenge). Save the imported session anyway?",
+        true,
+      );
+      if (saveAnyway) {
+        stdout.write("Select your ChatGPT plan tier:\n  1) Plus / Sol (default)\n  2) Pro\n  3) Free / Luna\n");
+        const choice = (await helpers.prompt("Plan [1]: ")).trim().toLowerCase();
+        planTier = choice === "2" || choice === "pro" ? "pro" : choice === "3" || choice === "luna" ? "luna" : "plus";
+        return await importChatGptSession(config, raw, { skipVerify: true, planTier });
+      }
+    }
+    throw error;
+  }
+}
+
+function applyLoginCapabilitiesToConfig(
+  config: AppConfig,
+  result: { solAvailable: boolean; extraHighAvailable: boolean; proAvailable: boolean },
+): void {
+  config.solAvailable = result.solAvailable;
+  config.extraHighAvailable = result.solAvailable && result.extraHighAvailable;
+  config.proAvailable = result.solAvailable && result.proAvailable;
+  saveConfig(config);
+}
+
+async function runHeadlessInteractiveLogin(
+  config: AppConfig,
+  helpers: PromptHelpers,
+  allowSkip = false,
+): Promise<{ skipped: boolean }> {
+  if (!stdin.isTTY || !stdout.isTTY) {
+    throw new Error(
+      "No desktop display detected ($DISPLAY is unset). Sign in headlessly with either:\n"
+      + "  codex-chatgpt-web login --web            (open login UI from another device's browser)\n"
+      + "  codex-chatgpt-web login --import [FILE]  (paste cURL / Cookie header / storage-state.json)",
+    );
+  }
+  stdout.write(`\n${badge("info", "headless")} No desktop display detected ($DISPLAY is unset).\n`);
+  stdout.write("Choose how to sign in to ChatGPT:\n");
+  stdout.write(`  ${style.bold("1)")} Remote browser portal ${style.dim("(default — open a login page on your laptop/phone browser over SSH or LAN)")}\n`);
+  stdout.write(`  ${style.bold("2)")} Paste cookies / cURL / storage-state.json right here in terminal\n`);
+  if (allowSkip) {
+    stdout.write(`  ${style.bold("3)")} Skip login for now ${style.dim("(run \`codex-chatgpt-web login\` later)")}\n`);
+  }
+  const choice = (await helpers.prompt("Selection [1]: ")).trim().toLowerCase();
+  if (allowSkip && (choice === "3" || choice === "skip")) {
+    return { skipped: true };
+  }
+  if (choice === "2" || choice === "import" || choice === "terminal") {
+    const result = await interactiveTerminalImport(config, helpers);
+    applyLoginCapabilitiesToConfig(config, result);
+    stdout.write(`${badge("ok", "signed in")} ChatGPT session saved to ${result.storageStatePath}\n`);
+    return { skipped: false };
+  }
+  const hostChoice = (await helpers.prompt("Bind address [127.0.0.1 for SSH tunnel, or 0.0.0.0 for LAN]: ")).trim();
+  const host = hostChoice || "127.0.0.1";
+  const result = await runRemoteWebLogin(config, { host });
+  applyLoginCapabilitiesToConfig(config, result);
+  stdout.write(`${badge("ok", "signed in")} ChatGPT session saved to ${result.storageStatePath}\n`);
+  return { skipped: false };
+}
+
+export async function handleLoginCommand(args: string[], helpers: PromptHelpers): Promise<void> {
+  const web = helpers.takeFlag(args, "--web");
+  const skipVerify = helpers.takeFlag(args, "--skip-verify");
+  const host = helpers.takeOption(args, "--host");
+  const portRaw = helpers.takeOption(args, "--port");
+  const planRaw = helpers.takeOption(args, "--plan");
+  const exportPath = helpers.takeOption(args, "--export");
+
+  let importMode = false;
+  let importFile: string | undefined;
+  const importIndex = args.indexOf("--import");
+  if (importIndex >= 0) {
+    importMode = true;
+    const next = args[importIndex + 1];
+    if (next && !next.startsWith("--")) {
+      importFile = next;
+      args.splice(importIndex, 2);
+    } else {
+      args.splice(importIndex, 1);
+    }
+  }
+  helpers.assertNoArgs(args);
+
+  if (web && importMode) throw new Error("Choose --web or --import, not both");
+  let planTier: LoginPlanTier | undefined;
+  if (planRaw !== undefined) {
+    if (planRaw !== "luna" && planRaw !== "plus" && planRaw !== "pro") {
+      throw new Error("--plan must be one of: luna, plus, pro");
+    }
+    planTier = planRaw;
+  }
+  let port: number | undefined;
+  if (portRaw !== undefined) {
+    if (!/^\d+$/.test(portRaw) || Number(portRaw) < 1 || Number(portRaw) > 65_535) {
+      throw new Error("--port must be an integer between 1 and 65535");
+    }
+    port = Number(portRaw);
+  }
+
+  const config = loadConfigOrHint();
+
+  if (exportPath) {
+    if (!existsSync(config.storageStatePath)) {
+      throw new Error(`No saved ChatGPT session found at ${config.storageStatePath}. Run login first.`);
+    }
+    atomicWriteFile(resolve(exportPath), readFileSync(config.storageStatePath, "utf8"));
+    stdout.write(`${badge("ok", "exported")} Saved session state to ${resolve(exportPath)} (mode 0600)\n`);
+    return;
+  }
+
+  if (config.browserHost === "launcher" && !web && !importMode) {
+    throw new Error(
+      "ChatGPT login is owned by the launcher; open Codex Web GPT and use its Sign in step, "
+      + "or switch to CLI mode with `codex-chatgpt-web init`.",
+    );
+  }
+
+  if (web) {
+    const result = await runRemoteWebLogin(config, { host, port });
+    applyLoginCapabilitiesToConfig(config, result);
+    stdout.write(`${badge("ok", "signed in")} ChatGPT session saved to ${result.storageStatePath}\n`);
+    return;
+  }
+
+  if (importMode) {
+    const result = await interactiveTerminalImport(config, helpers, { fileArg: importFile, skipVerify, planTier });
+    applyLoginCapabilitiesToConfig(config, result);
+    stdout.write(`${badge("ok", "signed in")} ChatGPT session saved to ${result.storageStatePath}\n`);
+    return;
+  }
+
+  if (isHeadlessEnvironment()) {
+    await runHeadlessInteractiveLogin(config, helpers, false);
+    return;
+  }
+
+  const result = await loginToChatGpt(config);
+  applyLoginCapabilitiesToConfig(config, result);
+  stdout.write(`ChatGPT login stored at ${result.storageStatePath}\n`);
+}
+
 export async function initCommand(args: string[], helpers: PromptHelpers): Promise<void> {
   const browserOnlyFlag = helpers.takeFlag(args, "--browser-only");
   const fullFlag = helpers.takeFlag(args, "--full");
@@ -721,13 +919,66 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
   const tunnelIdFlag = helpers.takeOption(args, "--tunnel-id");
   const runtimeKeyFileFlag = helpers.takeOption(args, "--runtime-key-file");
   const portRaw = helpers.takeOption(args, "--port");
+  const codexHomeFlag = helpers.takeOption(args, "--codex-home");
+  const switchCodexHome = helpers.takeFlag(args, "--switch-codex-home");
   const noStart = helpers.takeFlag(args, "--no-start");
   const yes = helpers.takeFlag(args, "--yes");
   const replaceRoute = helpers.takeFlag(args, "--replace-codex-route");
   helpers.assertNoArgs(args);
 
+  if (codexHomeFlag) process.env.CODEX_HOME = resolve(codexHomeFlag);
+
   const interactive = !yes && Boolean(stdin.isTTY && stdout.isTTY);
   stdout.write(`${style.bold(`codex-chatgpt-web ${VERSION}`)} — Quick Setup\n\n`);
+
+  // 0. Check for existing Codex integration journal targeting another CODEX_HOME
+  const existingJournal = readJournal();
+  if (existingJournal && "configPath" in existingJournal && typeof existingJournal.configPath === "string") {
+    const activeConfigPath = getCodexConfigPath();
+    if (resolve(existingJournal.configPath) !== resolve(activeConfigPath)) {
+      const journalCodexHome = dirname(existingJournal.configPath);
+      const activeCodexHome = dirname(activeConfigPath);
+      if (switchCodexHome) {
+        const previousCodexHome = process.env.CODEX_HOME;
+        try {
+          process.env.CODEX_HOME = journalCodexHome;
+          uninstallCodexIntegration();
+        } finally {
+          if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+          else process.env.CODEX_HOME = previousCodexHome;
+        }
+        stdout.write(`${badge("ok", "codex")} Migrated Codex integration from ${journalCodexHome} to ${activeCodexHome}\n`);
+      } else if (interactive) {
+        stdout.write(`${badge("warn", "codex")} Existing Codex integration points to ${existingJournal.configPath},\n`);
+        stdout.write(`          but active CODEX_HOME is ${activeConfigPath}.\n`);
+        stdout.write(`  ${style.bold("1)")} Use ${journalCodexHome} ${style.dim("(default — keep your existing Codex profile)")}\n`);
+        stdout.write(`  ${style.bold("2)")} Switch to ${activeCodexHome} ${style.dim("(cleanly disconnect old profile and connect here)")}\n`);
+        const pick = (await helpers.prompt("Selection [1]: ")).trim();
+        if (pick === "2") {
+          const previousCodexHome = process.env.CODEX_HOME;
+          try {
+            process.env.CODEX_HOME = journalCodexHome;
+            uninstallCodexIntegration();
+          } finally {
+            if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = previousCodexHome;
+          }
+          stdout.write(`${badge("ok", "codex")} Switched Codex target to ${activeCodexHome}\n\n`);
+        } else {
+          process.env.CODEX_HOME = journalCodexHome;
+          stdout.write(`${badge("info", "codex")} Using CODEX_HOME=${journalCodexHome}\n\n`);
+        }
+      } else {
+        process.env.CODEX_HOME = journalCodexHome;
+        stdout.write(`${badge("info", "codex")} Reusing existing journal CODEX_HOME=${journalCodexHome} (pass --switch-codex-home to change)\n`);
+      }
+    }
+  }
+
+  const existing = existsSync(getConfigPath()) ? loadConfigForSetup() : undefined;
+  if (existing?.browserHost === "launcher") {
+    stdout.write(`${badge("info", "migrate")} Switching from desktop Launcher mode to headless CLI (managed-chrome) mode.\n`);
+  }
 
   // 1. Detect Chrome / Chromium
   const detected = discoverChromeExecutables();
@@ -784,6 +1035,7 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
     }
   }
 
+  const headlessEnv = isHeadlessEnvironment();
   const options: SetupOptions = {
     mode,
     ...(portRaw ? { port: Number(portRaw) } : {}),
@@ -791,12 +1043,12 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
     headed,
     lowMemoryMode,
     browserIdleTimeoutSec,
+    deferLogin: headlessEnv,
     acknowledgedUnofficial: true,
     replaceCodexRoute: replaceRoute,
   };
 
   if (mode === "full") {
-    const existing = existsSync(getConfigPath()) ? loadConfig() : undefined;
     const reusable = existingFullSetupCredentials(existing, "automatic");
     if (tunnelIdFlag) options.tunnelId = tunnelIdFlag;
     if (runtimeKeyFileFlag) options.runtimeKeyFile = runtimeKeyFileFlag;
@@ -814,18 +1066,34 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
   const result = await setup(options);
   stdout.write(`\n${badge("ok", "configured")} Saved ${result.configPath}\n`);
 
+  const savedConfig = loadConfig();
+  let loginPending = false;
+  if (headlessEnv && !browserLoginStateExists(savedConfig)) {
+    if (interactive) {
+      const outcome = await runHeadlessInteractiveLogin(savedConfig, helpers, true);
+      loginPending = outcome.skipped;
+    } else {
+      loginPending = true;
+      stdout.write(
+        `${badge("warn", "login needed")} No desktop display detected. Complete login with:\n`
+        + "  codex-chatgpt-web login --web     (from another device's browser)\n"
+        + "  codex-chatgpt-web login --import  (paste cookies / cURL / storage-state.json)\n",
+      );
+    }
+  }
+
   if (!noStart && !result.serviceLoaded) {
-    const config = loadConfig();
-    const started = await startBackgroundDaemon(config);
+    const started = await startBackgroundDaemon(loadConfig());
     stdout.write(`${badge("ok", "running")} Daemon listening on ${started.status.url}/v1 (pid ${started.status.pid})\n`);
   }
 
   stdout.write(`\n${style.bold("Next steps:")}\n`);
-  if (result.connectorSetupRequired) {
-    stdout.write(`  1. Attach your tunnel to the ${style.bold("Codex Native2")} connector at https://chatgpt.com/#settings/Plugins\n`);
-    stdout.write("  2. Restart Codex and pick a model ending in (Web)\n");
-  } else {
-    stdout.write("  1. Restart Codex and pick a model ending in (Web)\n");
+  if (loginPending) {
+    stdout.write("  1. Sign in to ChatGPT: codex-chatgpt-web login --web  (or --import)\n");
   }
+  if (result.connectorSetupRequired) {
+    stdout.write(`  • Attach your tunnel to the ${style.bold("Codex Native2")} connector at https://chatgpt.com/#settings/Plugins\n`);
+  }
+  stdout.write("  • Restart Codex and pick a model ending in (Web)\n");
   stdout.write(`  ${style.dim("Check health anytime with: codex-chatgpt-web status")}\n`);
 }

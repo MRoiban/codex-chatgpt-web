@@ -67,7 +67,7 @@ codex-chatgpt-web start
 | `codex-chatgpt-web config [get\|set\|path]` | 전체 setup 없이 설정 조회/변경 |
 | `codex-chatgpt-web logs [-n N] [-f]` | 데몬 로그 조회 및 실시간 추적 |
 | `codex-chatgpt-web models [--json]` | Codex에 노출되는 ChatGPT Web 모델 목록 표시 |
-| `codex-chatgpt-web login` | 브라우저 창에서 ChatGPT 로그인 |
+| `codex-chatgpt-web login [--web\|--import]` | 데스크톱 Chrome, 원격 브라우저 포털(`--web`), 또는 터미널 붙여넣기(`--import`)로 로그인 |
 | `codex-chatgpt-web doctor [--json]` | 전체 정밀 진단 실행 |
 | `codex-chatgpt-web uninstall --yes` | Codex 설정 복원 및 제거 |
 

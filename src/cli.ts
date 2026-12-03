@@ -33,6 +33,7 @@ import { runDevCommand } from "./dev-chat/cli";
 import {
   COMMAND_HELP,
   configCommand,
+  handleLoginCommand,
   initCommand,
   logsCommand,
   modelsCommand,
@@ -61,7 +62,7 @@ Everyday commands:
   config [get|set <key> <value>|path|--json] View or update settings (headless, low-memory, idle-timeout, ...)
   logs [-n LINES] [-f|--follow] [--path]     View or follow daemon logs
   models [--json]                            List ChatGPT Web models exposed to Codex
-  login                                      Sign in to ChatGPT in a browser window
+  login [--web|--import [FILE]|--export FILE] Sign in to ChatGPT (desktop, remote browser, or terminal)
   doctor [--json]                            Run full diagnostic checks
   uninstall [--yes] [--keep-data]            Disconnect Codex and remove installation
 
@@ -236,13 +237,7 @@ function launcherLoginContinuation(): { promise: Promise<void>; close: () => voi
 async function loginCommand(args: string[]): Promise<void> {
   const launcherControl = takeFlag(args, "--launcher-control");
   if (!launcherControl) {
-    assertNoArgs(args);
-    const config = loadConfig();
-    if (config.browserHost === "launcher") {
-      throw new Error("ChatGPT login is owned by the launcher; open Codex Web GPT and use its Sign in step");
-    }
-    const result = await loginToChatGpt(config);
-    stdout.write(`ChatGPT login stored at ${result.storageStatePath}\n`);
+    await handleLoginCommand(args, PROMPT_HELPERS);
     return;
   }
 

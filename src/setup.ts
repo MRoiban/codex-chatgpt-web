@@ -56,6 +56,7 @@ export interface SetupOptions {
   browserIdleTimeoutSec?: number;
   refreshAccountCapabilities?: boolean;
   forceLogin?: boolean;
+  deferLogin?: boolean;
   autoApproveToolCalls?: boolean;
   experimentalBiggerContext?: boolean;
   composerPredictionsEnabled?: boolean;
@@ -612,24 +613,30 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
         || solAvailable === undefined
         || extraHighAvailable === undefined
         || proAvailable === undefined);
-    if (beforeService.loaded && (loginRequired || capabilityProbeRequired) && !options.restartService) {
-      throw new Error(
-        "Setup must verify the browser account before changing the running daemon. "
-        + "Rerun from a normal terminal with --restart-service after the active task finishes.",
-      );
-    }
-    if (beforeService.loaded && (loginRequired || capabilityProbeRequired) && existing) await assertServiceIdle(existing);
-    if (loginRequired) {
-      const login = await loginToChatGpt(config);
-      solAvailable = login.solAvailable;
-      extraHighAvailable = login.extraHighAvailable;
-      proAvailable = login.proAvailable;
-      loginCreated = true;
-    } else if (capabilityProbeRequired) {
-      const inspected = await inspectBrowserLoginCapabilities(config);
-      solAvailable = inspected.solAvailable;
-      extraHighAvailable = inspected.extraHighAvailable;
-      proAvailable = inspected.proAvailable;
+    if (options.deferLogin && (loginRequired || capabilityProbeRequired)) {
+      solAvailable ??= true;
+      extraHighAvailable ??= false;
+      proAvailable ??= false;
+    } else {
+      if (beforeService.loaded && (loginRequired || capabilityProbeRequired) && !options.restartService) {
+        throw new Error(
+          "Setup must verify the browser account before changing the running daemon. "
+          + "Rerun from a normal terminal with --restart-service after the active task finishes.",
+        );
+      }
+      if (beforeService.loaded && (loginRequired || capabilityProbeRequired) && existing) await assertServiceIdle(existing);
+      if (loginRequired) {
+        const login = await loginToChatGpt(config);
+        solAvailable = login.solAvailable;
+        extraHighAvailable = login.extraHighAvailable;
+        proAvailable = login.proAvailable;
+        loginCreated = true;
+      } else if (capabilityProbeRequired) {
+        const inspected = await inspectBrowserLoginCapabilities(config);
+        solAvailable = inspected.solAvailable;
+        extraHighAvailable = inspected.extraHighAvailable;
+        proAvailable = inspected.proAvailable;
+      }
     }
   }
   config.solAvailable = solAvailable === true;

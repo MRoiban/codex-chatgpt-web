@@ -12,6 +12,7 @@ import {
   detectChatGptAccountCapabilities,
 } from "./chatgpt-session";
 import { CHATGPT_COMPOSER_SELECTOR } from "./chatgpt-ui/composer";
+import { isHeadlessEnvironment } from "./remote-login";
 import type { ChatGptWebAccountCapabilities } from "./chatgpt-web-models";
 
 export interface BrowserLoginResult {
@@ -181,7 +182,7 @@ export function loginVerificationMarkerPath(storageStatePath: string): string {
   return `${storageStatePath}.verified.json`;
 }
 
-function writeVerificationMarker(
+export function writeVerificationMarker(
   storageStatePath: string,
   capabilities: ChatGptWebAccountCapabilities,
 ): void {
@@ -194,15 +195,17 @@ function writeVerificationMarker(
   atomicWriteFile(loginVerificationMarkerPath(storageStatePath), `${JSON.stringify(marker)}\n`);
 }
 
-async function inspectStoredState(
+export async function inspectStoredState(
   config: AppConfig,
   storageState: NonNullable<BrowserContextOptions["storageState"]>,
+  options: { headless?: boolean } = {},
 ): Promise<ChatGptWebAccountCapabilities & { url: string }> {
+  const headless = options.headless ?? (!config.headed || isHeadlessEnvironment());
   const verifierBrowser = await chromium.launch({
     executablePath: config.chromeExecutablePath,
-    headless: false,
+    headless,
     ignoreDefaultArgs: ["--password-store=basic", "--use-mock-keychain"],
-    args: ["--no-first-run", "--no-default-browser-check"],
+    args: ["--no-first-run", "--no-default-browser-check", ...(headless ? ["--disable-dev-shm-usage"] : [])],
   });
   try {
     const verifierContext = await verifierBrowser.newContext({ storageState });

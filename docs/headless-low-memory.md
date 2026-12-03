@@ -39,8 +39,18 @@ codex-chatgpt-web config                     # Show current settings
 codex-chatgpt-web config set headless true   # Toggle headless mode
 codex-chatgpt-web config set idle-timeout 60 # Close idle Chrome after 60s (0 disables)
 codex-chatgpt-web config set chrome auto     # Re-detect installed Chrome/Chromium/Playwright Chromium
+codex-chatgpt-web login --web                # Sign in from another device's browser (SSH tunnel or LAN)
+codex-chatgpt-web login --import [FILE]      # Sign in in terminal by pasting DevTools cURL / Cookie / JSON
 codex-chatgpt-web doctor                     # Deep diagnostics
 ```
+
+### Signing in on a headless server (no desktop / SSH only)
+
+When `$DISPLAY` and `$WAYLAND_DISPLAY` are unset on Linux, `codex-chatgpt-web init` and `codex-chatgpt-web login` automatically switch to headless sign-in instead of trying to open a local browser window:
+
+1. **Remote Browser Portal (`codex-chatgpt-web login --web`)** — starts a token-protected web UI on port `17842` (loopback by default, or pass `--host 0.0.0.0` for LAN/Tailscale). Forward it over SSH (`ssh -L 17842:127.0.0.1:17842 user@server`) and open the printed URL on your laptop or phone browser. You can either paste cookies/cURL or use the live streamed remote browser tab.
+2. **Direct Terminal Import (`codex-chatgpt-web login --import [FILE]`)** — paste a DevTools **Copy as cURL** command, a raw `Cookie:` header, a Cookie-Editor JSON array, or a Playwright `storage-state.json` directly into your SSH terminal (add `--skip-verify --plan plus|pro|luna` if headless verification hits a web challenge).
+3. **Export from a desktop machine (`codex-chatgpt-web login --export state.json`)** — sign in once on a desktop, copy `state.json` over SSH, and run `codex-chatgpt-web login --import state.json`.
 
 Run `codex-chatgpt-web help <command>` (or `<command> --help`) for focused usage and examples on any command.
 

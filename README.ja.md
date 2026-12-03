@@ -67,7 +67,7 @@ codex-chatgpt-web start
 | `codex-chatgpt-web config [get\|set\|path]` | セットアップをやり直さずに設定を表示・変更 |
 | `codex-chatgpt-web logs [-n N] [-f]` | デーモンログを表示またはリアルタイム追跡 |
 | `codex-chatgpt-web models [--json]` | Codex に公開される ChatGPT Web モデル一覧を表示 |
-| `codex-chatgpt-web login` | ブラウザウィンドウで ChatGPT にサインイン |
+| `codex-chatgpt-web login [--web\|--import]` | デスクトップ Chrome・別端末向けリモートポータル（`--web`）・ターミナル貼り付け（`--import`）でサインイン |
 | `codex-chatgpt-web doctor [--json]` | 詳細診断を実行 |
 | `codex-chatgpt-web uninstall --yes` | Codex 設定を復元してアンインストール |
 

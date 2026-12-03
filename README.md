@@ -67,7 +67,7 @@ Run `codex-chatgpt-web help <command>` (or `<command> --help`) for focused usage
 | `codex-chatgpt-web config [get\|set\|path]` | View or update settings without re-running setup |
 | `codex-chatgpt-web logs [-n N] [-f]` | View or follow daemon logs |
 | `codex-chatgpt-web models [--json]` | List ChatGPT Web models, efforts, and context windows exposed to Codex |
-| `codex-chatgpt-web login` | Sign in to ChatGPT in a browser window |
+| `codex-chatgpt-web login [--web\|--import]` | Sign in via desktop Chrome, remote browser portal (`--web`), or terminal paste (`--import`) |
 | `codex-chatgpt-web doctor [--json]` | Deep end-to-end diagnostics |
 | `codex-chatgpt-web uninstall --yes` | Restore Codex config and remove installation |
 

@@ -67,7 +67,7 @@ codex-chatgpt-web start
 | `codex-chatgpt-web config [get\|set\|path]` | 查看或修改配置，无需重新运行 setup |
 | `codex-chatgpt-web logs [-n N] [-f]` | 查看或实时跟踪守护进程日志 |
 | `codex-chatgpt-web models [--json]` | 列出暴露给 Codex 的 ChatGPT Web 模型与上下文窗口 |
-| `codex-chatgpt-web login` | 打开浏览器窗口登录 ChatGPT |
+| `codex-chatgpt-web login [--web\|--import]` | 通过桌面浏览器、远程网页登录入口（`--web`）或终端粘贴（`--import`）登录 |
 | `codex-chatgpt-web doctor [--json]` | 端到端深度诊断 |
 | `codex-chatgpt-web uninstall --yes` | 恢复 Codex 配置并卸载 |
 
