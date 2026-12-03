@@ -1,124 +1,136 @@
-<p align="center">
-  <img src="assets/readme/hero.svg" width="960" alt="切换到网页版模型，继续使用 Codex。你的 ChatGPT 订阅。你的工作流。充分发挥模型能力。">
-</p>
+# codex-chatgpt-web（无头 / 低内存 CLI 分支）
 
-<p align="center">
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>&nbsp;
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-mac-arm64.dmg"><img src="assets/readme/download-macos.svg" width="224" height="64" alt="macOS · Apple silicon"></a>&nbsp;
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-linux-x64.AppImage"><img src="assets/readme/download-linux.svg" width="224" height="64" alt="Linux · x64"></a>
-</p>
+直接在 Codex 原生模型选择器中使用你账户可用的 ChatGPT 网页版模型（包括 Pro）—— **无头运行、简洁 CLI 管理、空闲时浏览器零内存占用**。
 
-<p align="center">
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-mac-x64.dmg">macOS Intel</a> · <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/latest">所有版本</a>
-</p>
+> 基于 [`miuuyy/codex-chatgpt-web`](https://github.com/miuuyy/codex-chatgpt-web)（`v6.2.1`），面向低内存无头运行和跨平台 CLI（Linux、macOS、Windows）重新设计。
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a>
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" width="960" alt="ChatGPT Web 实时轮次正在使用原生 Codex harness">
+  <a href="#quick-start">快速开始</a> · <a href="#cli-reference">CLI 命令</a> · <a href="#memory--headless-mode">低内存与无头模式</a> · <a href="docs/headless-low-memory.md">详细指南</a> · <a href="docs/architecture.md">架构</a> · <a href="TROUBLESHOOTING.md">故障排除</a>
 </p>
 
-<p align="center">
-  <a href="#get-started">开始使用</a> · <a href="https://github.com/miuuyy/codex-chatgpt-web/releases">更新内容</a> · <a href="docs/architecture.md">架构</a> · <a href="docs/headless-low-memory.md">无头与低内存</a> · <a href="TROUBLESHOOTING.md">故障排除</a>
-</p>
+---
 
-在 Codex 原生模型选择器中使用账户可用的 ChatGPT 网页版模型，包括 Pro。消息通过已登录的 ChatGPT 网页会话发送，并受该账户适用的使用限制约束。保留原有的界面、任务、图片和流式输出。
+## 为什么做这个分支？
 
-完整 harness 模式通过 MCP 将 ChatGPT 连接到当前任务的文件、终端、工具和审批流程。对话始终关联到你的 Codex 任务，上下文增长时也能继续工作。
+上游桌面版默认常驻 Electron 外壳、主浏览器视图以及最多 **5 个保留 30 分钟的 ChatGPT 标签页**，很容易占用数 GB 内存。
 
-<div id="get-started"><a id="quick-start"></a></div>
+本分支新增：
+- **开箱即用的跨平台 CLI 与后台守护进程**（`init`、`start`、`stop`、`restart`、`status`、`config`、`logs`、`models`），支持 Linux、macOS、Windows，无需 Electron 启动器。
+- **自动检测 Chrome / Chromium / Brave / Edge / Playwright Chromium**，无需手动查找 `--chrome` 路径。
+- **真正的无头 + 低内存模式（`--headless --low-memory`）**：精简 Chromium 启动参数、限制单渲染进程，并支持 **空闲自动关闭浏览器**（默认 120 秒空闲后浏览器内存降至 **0 MB**，下次对话自动重新拉起）。
+- **Electron 内存参数开关**：如果仍需使用桌面启动器，也可通过 `CODEX_CHATGPT_WEB_LOW_MEMORY=1` 限制内存占用。
 
-## 开始使用
+---
 
-**可用模型：** Free/Go → **Luna / Think**；具有推理控制选项的账户 → **Instant–High**，并按实际可用状态提供 **Extra High** 和 **Pro**。启动器会自动检测账户可用的模型。
+## 快速开始 <a id="quick-start"></a>
 
-1. **安装启动器**：点击上方对应系统的下载按钮。
-2. **登录 ChatGPT**：在内置浏览器中登录并运行浏览器冒烟测试。
-3. **安装模型**：重启一次 Codex。在自动模式下，选择名称以 **(Web)** 结尾的模型。Pro 版本使用独立条目，Sol 推理等级通过 Effort 选择。Zero Risk 保留专用条目。
-4. **需要使用工具编程时**：打开启动器中的 **MCP**，完成下方的完整 harness 设置。
-
-应用已包含浏览器和运行时，无需另外安装 Chrome、Node 或 Bun。
-
-<details>
-<summary><strong>命令行安装、更新与修复</strong></summary>
-
-更新前请退出启动器。以下安装脚本会选择正确的平台和架构、验证发布的校验和，并保留 ChatGPT 配置文件和启动器设置。
-
-**macOS / Linux**
+需要 [Bun](https://bun.sh) 以及已安装的 Chrome/Chromium 浏览器（或 Playwright Chromium）。
 
 ```bash
-curl -fsSL https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh
+git clone https://github.com/MRoiban/codex-chatgpt-web.git
+cd codex-chatgpt-web
+bun install
+bun link # puts `codex-chatgpt-web` on your PATH
+
+# Guided setup: auto-detects Chrome, enables headless + low-memory (120s idle close),
+# signs in to ChatGPT, connects Codex, and starts the background daemon
+codex-chatgpt-web init
 ```
 
-**Windows PowerShell**
+完成后重启 Codex，在模型选择器中选择以 **(Web)** 结尾的模型即可。
 
-```powershell
-irm https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.ps1 | iex
+### 非交互式配置
+
+```bash
+codex-chatgpt-web setup --browser-only --headless --low-memory --acknowledge-unofficial
+codex-chatgpt-web login
+codex-chatgpt-web start
 ```
 
-</details>
+---
 
-<details>
-<summary><strong>模型、模式与 MCP 设置</strong></summary>
+## CLI 命令参考 <a id="cli-reference"></a>
 
-<a id="modes"></a>
+运行 `codex-chatgpt-web help <command>`（或 `<command> --help`）查看单个命令的详细说明和示例。
 
-自动模式在账户没有推理选择器时提供 Luna/Think；否则提供 Instant–High，并分别按账户实际可用状态显示 Extra High 和 Pro。
+| 命令 | 说明 |
+| --- | --- |
+| `codex-chatgpt-web init` | 交互式向导（默认无头 + 低内存） |
+| `codex-chatgpt-web start [--foreground]` | 后台启动守护进程（加 `-f` 前台运行） |
+| `codex-chatgpt-web stop [--force]` | 平滑停止后台守护进程（完整模式同步停止隧道） |
+| `codex-chatgpt-web restart [--force]` | 重启守护进程以应用配置修改 |
+| `codex-chatgpt-web status [--json]` | 一览运行状态、实时内存（RSS）、登录、Codex 路由与下一步提示 |
+| `codex-chatgpt-web config [get\|set\|path]` | 查看或修改配置，无需重新运行 setup |
+| `codex-chatgpt-web logs [-n N] [-f]` | 查看或实时跟踪守护进程日志 |
+| `codex-chatgpt-web models [--json]` | 列出暴露给 Codex 的 ChatGPT Web 模型与上下文窗口 |
+| `codex-chatgpt-web login` | 打开浏览器窗口登录 ChatGPT |
+| `codex-chatgpt-web doctor [--json]` | 端到端深度诊断 |
+| `codex-chatgpt-web uninstall --yes` | 恢复 Codex 配置并卸载 |
 
-| 模式 | 发送消息 | 本地 Codex 工具 |
+### 随时调整配置
+
+```bash
+codex-chatgpt-web config                       # View all current settings
+codex-chatgpt-web config set headless true     # Run managed Chrome headlessly
+codex-chatgpt-web config set low-memory true   # Enable low-memory Chromium flags
+codex-chatgpt-web config set idle-timeout 60   # Tear down idle Chrome after 60s (0 disables)
+codex-chatgpt-web config set chrome auto       # Auto-detect installed Chrome/Chromium
+codex-chatgpt-web restart                      # Apply changes to running daemon
+```
+
+---
+
+## 低内存与无头模式 <a id="memory--headless-mode"></a>
+
+启用 `--headless --low-memory` 后：
+- 完全跳过 Electron（仅保留轻量的 Bun 守护进程，约 120 MB RSS）。
+- 每轮对话结束后立即关闭 ChatGPT 页面，不再保留 5 个标签页 30 分钟。
+- 空闲达到 `browserIdleTimeoutSec`（默认 `120s`）后自动关闭 Chromium 进程，空闲时浏览器内存降至 **0 MB**。
+
+### 运行时环境变量覆盖
+
+| 变量 | 作用 |
+| --- | --- |
+| `CODEX_CHATGPT_WEB_HEADLESS=1`（`0`） | 强制无头或有界面模式 |
+| `CODEX_CHATGPT_WEB_LOW_MEMORY=1`（`0`） | 启用低内存模式（CLI 与 Electron 均生效） |
+| `CODEX_CHATGPT_WEB_BROWSER_IDLE_TIMEOUT_SEC=<N>` | 空闲 `N` 秒后关闭浏览器（`0` 禁用） |
+| `CODEX_CHATGPT_WEB_CHROME=/path/to/chrome` | 覆盖自动检测的浏览器路径 |
+| `CODEX_CHATGPT_WEB_MAX_BROWSER_TABS=<1-5>` | 限制 Electron 最大标签数（低内存默认 `2`） |
+| `CODEX_CHATGPT_WEB_RETAINED_TAB_TTL_SEC=<N>` | Electron 标签保留秒数（`0` 为完成后立即销毁） |
+| `CODEX_CHATGPT_WEB_DISABLE_GPU=1` | 禁用 Electron 硬件加速 |
+
+> **关于反机器人验证提示：** `chatgpt.com` 可能会对无头 Chromium 触发验证。若无头轮次遇到验证失败，可切换为有界面模式（`codex-chatgpt-web config set headless false && codex-chatgpt-web restart`），同时保留 `--low-memory` 与 `idle-timeout`，空闲时浏览器仍会退出释放全部内存。
+
+完整说明请参阅 [docs/headless-low-memory.md](docs/headless-low-memory.md)。
+
+---
+
+## 模式与完整 Harness（MCP 工具）
+
+| 模式 | 消息发送 | 本地 Codex 工具 |
 | --- | --- | --- |
-| **Browser-only** | 自动 | 不支持 |
-| **Full harness (With Automation)** | 自动 | 支持，通过 MCP |
-| **Zero Risk** | 手动粘贴并发送 | 支持，通过独立 MCP 连接器 |
+| **Browser-only**（`--browser-only`） | 自动 | 无 |
+| **Full harness**（`--full`） | 自动 | 有，通过 [OpenAI tunnel-client](https://github.com/openai/tunnel-client) + MCP |
+| **Zero Risk**（仅启动器） | 手动粘贴发送 | 有，通过 `Codex Zero Risk` 连接器 |
 
-Zero Risk 不读取或操作 ChatGPT 页面。请自行选择模型和 `Codex Zero Risk` 连接器，粘贴并发送准备好的提示词，再在启动器中确认 **Sent**。名称以 **(Web)** 结尾的自动模型会在 Codex 中提供其支持的 Effort 选项。Instant 和各个 Pro 版本使用独立条目，以保留各自的上下文额度；旧任务中保存的模型条目仍使用原来的固定模式。
+CLI 启用完整模式：
 
-<a id="full-harness"></a>
+```bash
+codex-chatgpt-web init --full --tunnel-id <TUNNEL_ID> --runtime-key-file <KEY_FILE>
+```
 
-### 完整 harness
+然后在 ChatGPT 开启 **Developer Mode**，创建名为 **`Codex Native2`** 的连接器（**Authentication: None**，**Allow all actions**）并重启 Codex。详情见 [developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt)。
 
-完整模式通过官方
-[OpenAI tunnel-client](https://github.com/openai/tunnel-client)
-将 ChatGPT 的工具调用连接回当前 Codex 任务。该隧道为出站连接：不会暴露公网 IP、开放入站端口，
-也不需要配置路由器端口转发。
+---
 
-> **限制**
->
-> 有关 **GPT-5.6 Sol Pro** 和 **GPT-6 Astra** 当前的 ChatGPT 消息额度，请参阅
-> [Limits](https://github.com/miuuyy/codex-chatgpt-web/discussions/309)。Token 上下文上限取决于
-> 账户类型和所选 effort。Plus 的 Medium/High 使用实测的 90,000-token 窗口；启用实验性的
-> **3× context** 后最高为 270,000 tokens，并且全程支持原生 Codex compaction。
-
-1. 完成启动器中的必需设置。
-2. 在启动器中打开 **MCP**。请在将使用 ChatGPT 连接器的同一个 OpenAI 账户中创建 Tunnel
-   和普通 API 密钥；创建密钥本身免费，也不会消耗模型 API 额度。
-3. 粘贴 Tunnel ID 和 API 密钥，然后点击 **连接 Harness**。
-4. 在 ChatGPT 设置中启用 **开发者模式**。新建连接器时选择 **Tunnel**，选择刚创建的
-   Tunnel，将 **身份验证** 设为 **无**，并将名称准确设置为 **Codex Native2**。
-5. 在 **Codex Native2** 的 **权限** 中选择 **允许所有操作**；**允许低风险操作** 会在命令和
-   补丁到达本地运行时前将其拦截。外层 Codex harness 仍会执行沙箱和审批规则。
-6. 运行 **验证运行时**，确认 **Codex Native2** 已连接并可用。
-
-写入/修改操作还需要 ChatGPT 工作区及其管理员政策允许。请参阅
-[开发者模式和 MCP 应用](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt)。
-除非显式启用 `--auto-approve-tool-calls`，否则意外的审批提示会直接失败；该选项只会点击
-**Allow once**，绝不会授予永久权限。
-
-</details>
+## 子代理、桌面启动器与开发
 
 <details>
-<summary><strong>诊断与子代理</strong></summary>
-
-<a id="operations"></a>
-
-使用 **活动** 页面查看安全的本地诊断，并通过 **设置 → 运行诊断** 执行端到端健康检查。设置页还可
-取消保留的浏览器任务，或在卸载前移除 Codex 集成。仅在需要为每个浏览器检查点保存截图时设置
-`CODEX_CHATGPT_WEB_BROWSER_DIAGNOSTICS=1`。
-
-新安装默认使用 **Compatibility V1** 以支持跨后端 subagent。**Native** 会保留 Codex 自身的
-功能设置，并启用明文 Web-to-Web V2 委派。切换协议后，请重启 Codex 并创建新任务：
+<summary><strong>子代理协议</strong></summary>
 
 ```bash
 codex-chatgpt-web subagents status
@@ -129,72 +141,33 @@ codex-chatgpt-web subagents native
 </details>
 
 <details>
-<summary><strong>系统要求与安全</strong></summary>
+<summary><strong>运行 Electron 桌面启动器（可选）</strong></summary>
 
-<a id="limitations-and-security"></a>
-
-- 这是非官方浏览器自动化，并非 OpenAI API。ChatGPT UI 变更可能破坏选择器；发生变化时会明确
-  失败，而不是静默切换模型或传输方式。
-- 浏览器状态是敏感的登录凭据，loopback 监听器也可被同一本地用户运行的进程访问。切勿共享
-  启动器 profile，并仅在可信工作站上使用。
-- 发布包目前支持 macOS 13+（arm64/x64）、Windows x64 和 Linux x64。运行时、测试和打包会在
-  CI 中对三种系统进行检查；依赖账户的浏览器与 MCP 流程使用单独的
-  [发布验证](docs/release-validation.md)。
-- 构建目前尚未进行平台签名，因此 Gatekeeper 或 SmartScreen 可能会显示警告。安装程序会在安装前
-  验证已发布的 SHA-256 清单。
-
-启用完整模式前，请阅读完整的[架构说明](docs/architecture.md)和
-[安全模型](docs/security-model.md)。安全漏洞请通过 [SECURITY.md](SECURITY.md) 报告。
-
-任务默认使用“临时聊天”，不会保留在 ChatGPT 历史记录中。可在设置中关闭此选项以使用普通聊天；如果连接器不可用，也请关闭此选项。提示词仍由 OpenAI 处理。
-
-验证范围：[发布验证](docs/release-validation.md)。
-
-本项目是独立软件，与 OpenAI 无关联，也未获得 OpenAI 背书。请仅使用自己的账户，并遵守适用的
-[使用条款](https://openai.com/policies/terms-of-use/)和工作区政策；本项目不会绕过身份验证或
-访问控制。
+```bash
+CODEX_CHATGPT_WEB_LOW_MEMORY=1 bun run app
+```
 
 </details>
 
 <details>
-<summary><strong>从源码运行与开发</strong></summary>
-
-<a id="development"></a>
+<summary><strong>开发与测试</strong></summary>
 
 ```bash
-git clone https://github.com/miuuyy/codex-chatgpt-web.git && \
-cd codex-chatgpt-web && \
-bun run app
+bun run typecheck
+bun test ./tests
+bun run launcher:test
 ```
-
-源码方式需要 Bun 1.4.0。该命令会安装锁定版本的依赖并打开应用。
-
-```bash
-bun run app
-bun run dev:launcher
-bun run src/cli.ts dev status
-bun run dev:chat compaction-lab "Reply with exactly: DEV READY"
-bun run verify
-bun run smoke:subagents
-bun run app:package
-```
-
-`dev:launcher` 在 `~/.codex-chatgpt-web-dev` 下使用独立配置和账户。`dev:chat` 使用真实浏览器与压缩流程，并提供明确的模拟工具结果，不改变正常 Codex 路由。设置和命令请参阅 [DEV chat harness](docs/dev-chat.md)。
 
 </details>
 
-## Star History
+---
 
-<a href="https://www.star-history.com/?repos=miuuyy%2Fcodex-chatgpt-web&type=date&legend=top-left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&theme=dark&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-  </picture>
-</a>
+## 安全与声明
+
+- 本项目为独立非官方浏览器自动化工具，非 OpenAI 官方 API。请仅在符合适用 [Terms of Use](https://openai.com/policies/terms-of-use/) 的前提下使用你自己的账号。
+- 浏览器会话与隧道凭据仅保存在 `~/.codex-chatgpt-web`（`0600`），本地代理仅监听回环地址 `127.0.0.1`。
+- 启用完整模式前请阅读 [docs/architecture.md](docs/architecture.md) 与 [docs/security-model.md](docs/security-model.md)。
 
 ---
 
-[故障排除](TROUBLESHOOTING.md) · [安全](SECURITY.md) · [贡献](CONTRIBUTING.md) · [MIT 许可证](LICENSE) · [CI](https://github.com/miuuyy/codex-chatgpt-web/actions/workflows/ci.yml)
-
-我的另一个项目：<img src="assets/readme/persona-voice.svg" width="20" height="20" alt=""> [ChatGPT Persona Voice](https://github.com/miuuyy/ChatGPT-Persona-Voice) — 为 ChatGPT 和 Codex 提供本地、近实时的自定义声音。
+[无头与低内存](docs/headless-low-memory.md) · [架构](docs/architecture.md) · [故障排除](TROUBLESHOOTING.md) · [安全](SECURITY.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)

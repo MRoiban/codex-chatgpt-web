@@ -1,137 +1,136 @@
-<p align="center">
-  <img src="assets/readme/hero.svg" width="960" alt="Switch to web models. Stay in Codex. Your ChatGPT plan. Your workflow. Maximum capabilities.">
-</p>
+# codex-chatgpt-web (Headless / Low-Memory CLI Fork)
 
-<p align="center">
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-win-x64.exe"><img src="assets/readme/download-windows.svg" width="224" height="64" alt="Windows · x64"></a>&nbsp;
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-mac-arm64.dmg"><img src="assets/readme/download-macos.svg" width="224" height="64" alt="macOS · Apple silicon"></a>&nbsp;
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-linux-x64.AppImage"><img src="assets/readme/download-linux.svg" width="224" height="64" alt="Linux · x64"></a>
-</p>
+Use the ChatGPT Web models available on your account (including Pro) natively from Codex's model picker — **headlessly, from a clean CLI, with near-zero idle RAM**.
 
-<p align="center">
-  <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/download/v6.2.1/codex-web-gpt-6.2.1-mac-x64.dmg">macOS Intel</a> · <a href="https://github.com/miuuyy/codex-chatgpt-web/releases/latest">All releases</a>
-</p>
+> Fork of [`miuuyy/codex-chatgpt-web`](https://github.com/miuuyy/codex-chatgpt-web) (`v6.2.1`) redesigned for low-memory headless operation and a batteries-included cross-platform CLI (Linux, macOS, Windows).
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a>
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" width="960" alt="A live ChatGPT Web turn using the native Codex harness">
+  <a href="#quick-start">Quick start</a> · <a href="#cli-reference">CLI reference</a> · <a href="#memory--headless-mode">Memory &amp; headless</a> · <a href="docs/headless-low-memory.md">Detailed guide</a> · <a href="docs/architecture.md">Architecture</a> · <a href="TROUBLESHOOTING.md">Troubleshooting</a>
 </p>
 
-<p align="center">
-  <a href="#get-started">Get started</a> · <a href="https://github.com/miuuyy/codex-chatgpt-web/releases">What’s new</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/headless-low-memory.md">Headless &amp; Low Memory</a> · <a href="TROUBLESHOOTING.md">Troubleshooting</a>
-</p>
+---
 
-Use the ChatGPT Web models available on your account, including Pro, from Codex’s native model picker. Messages run through your signed-in ChatGPT Web session and are subject to the limits applied to that account. Keep the same interface, tasks, images, and streaming.
+## Why this fork?
 
-Full harness mode connects ChatGPT to the current task’s files, terminal, tools, and approvals through MCP. Conversations stay tied to your Codex task, so you can keep working as the context grows.
+The upstream desktop release keeps an always-on Electron shell, primary browser view, and up to **5 retained ChatGPT SPA tabs for 30 minutes each**, which easily consumes several GB of RAM.
 
-<div id="get-started"><a id="quick-start"></a></div>
+This fork adds:
+- **First-class CLI & cross-platform background daemon** (`init`, `start`, `stop`, `restart`, `status`, `config`, `logs`, `models`) on Linux, macOS, and Windows — no Electron launcher required.
+- **Auto-detected Chrome / Chromium / Brave / Edge / Playwright Chromium** — no manual `--chrome` path hunting.
+- **True headless + low-memory mode (`--headless --low-memory`)** with slimmed Chromium flags, single-renderer limit, and **automatic idle browser teardown** (drops browser RAM to **0 MB** after 120s idle, transparently relaunching on the next turn).
+- **Electron memory knobs** if you still prefer running the desktop launcher (`CODEX_CHATGPT_WEB_LOW_MEMORY=1`).
 
-## Get started
+---
 
-**Available models:** Free/Go → **Luna / Think**. Paid accounts → **GPT-6.2 Sol**, **GPT-6 Sol**, and **GPT-5.6 Sol**, with **Instant–High**, plus **Extra High** and **Pro** when available. Each version has its own entry; existing chats keep their selected version. Availability depends on your account and workspace.
+## Quick start
 
-1. **Install the launcher** using the download for your system above.
-2. **Sign in to ChatGPT** in the embedded browser and run the browser smoke test.
-3. **Install models** and restart Codex once. In automatic mode, choose a model ending in **(Web)**. Pro versions have separate entries; Sol reasoning is selected through Effort. Zero Risk keeps its dedicated entry.
-4. **For coding with tools**, open **MCP** in the launcher and complete the Full harness setup below.
-
-The app includes its browser and runtime. No separate Chrome, Node, or Bun installation is needed.
-
-<details>
-<summary><strong>Terminal install, updates & repair</strong></summary>
-
-Quit the launcher before updating. These installers select the platform and architecture, verify the published checksums, and preserve your ChatGPT profile and launcher settings.
-
-**macOS / Linux**
+Requires [Bun](https://bun.sh) and an installed Chrome/Chromium-based browser (or Playwright Chromium).
 
 ```bash
-curl -fsSL https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.sh | sh
+git clone https://github.com/MRoiban/codex-chatgpt-web.git
+cd codex-chatgpt-web
+bun install
+bun link # puts `codex-chatgpt-web` on your PATH
+
+# Guided setup: auto-detects Chrome, enables headless + low-memory (120s idle close),
+# signs in to ChatGPT, connects Codex, and starts the background daemon
+codex-chatgpt-web init
 ```
 
-**Windows PowerShell**
+Then restart Codex and pick a model ending in **(Web)**.
 
-```powershell
-irm https://github.com/miuuyy/codex-chatgpt-web/releases/latest/download/install-launcher.ps1 | iex
+### Non-interactive setup
+
+```bash
+codex-chatgpt-web setup --browser-only --headless --low-memory --acknowledge-unofficial
+codex-chatgpt-web login
+codex-chatgpt-web start
 ```
 
-</details>
+---
 
-<details>
-<summary><strong>Models, modes & MCP setup</strong></summary>
+## CLI reference
 
-<a id="modes"></a>
+Run `codex-chatgpt-web help <command>` (or `<command> --help`) for focused usage and examples.
 
-Automatic modes offer Luna/Think when the account has no reasoning selector; otherwise Instant–High, with Extra High and Pro available independently when exposed by the account.
+| Command | Description |
+| --- | --- |
+| `codex-chatgpt-web init` | Interactive quick-start wizard (headless + low-memory defaults) |
+| `codex-chatgpt-web start [--foreground]` | Start the daemon in the background (or foreground with `-f`) |
+| `codex-chatgpt-web stop [--force]` | Gracefully stop the background daemon (and MCP tunnel in full mode) |
+| `codex-chatgpt-web restart [--force]` | Restart the daemon after changing settings |
+| `codex-chatgpt-web status [--json]` | At-a-glance health, live RAM (RSS), login, Codex route, and next steps |
+| `codex-chatgpt-web config [get\|set\|path]` | View or update settings without re-running setup |
+| `codex-chatgpt-web logs [-n N] [-f]` | View or follow daemon logs |
+| `codex-chatgpt-web models [--json]` | List ChatGPT Web models, efforts, and context windows exposed to Codex |
+| `codex-chatgpt-web login` | Sign in to ChatGPT in a browser window |
+| `codex-chatgpt-web doctor [--json]` | Deep end-to-end diagnostics |
+| `codex-chatgpt-web uninstall --yes` | Restore Codex config and remove installation |
+
+### Tweaking settings live
+
+```bash
+codex-chatgpt-web config                       # View all current settings
+codex-chatgpt-web config set headless true     # Run managed Chrome headlessly
+codex-chatgpt-web config set low-memory true   # Enable low-memory Chromium flags
+codex-chatgpt-web config set idle-timeout 60   # Tear down idle Chrome after 60s (0 disables)
+codex-chatgpt-web config set chrome auto       # Auto-detect installed Chrome/Chromium
+codex-chatgpt-web restart                      # Apply changes to running daemon
+```
+
+---
+
+## Memory & headless mode
+
+With `--headless --low-memory`:
+- Skips Electron completely (only the lightweight Bun daemon stays resident at ~120 MB RSS).
+- Closes each ChatGPT page immediately when a turn completes instead of holding 5 live tabs for 30 minutes.
+- Closes the managed Chromium process completely after `browserIdleTimeoutSec` (default `120s`) of inactivity, releasing **100% of browser RAM (0 MB)** while idle.
+
+### Runtime environment overrides
+
+| Variable | Effect |
+| --- | --- |
+| `CODEX_CHATGPT_WEB_HEADLESS=1` (`0`) | Force headless or headed mode for `managed-chrome` |
+| `CODEX_CHATGPT_WEB_LOW_MEMORY=1` (`0`) | Enable low-memory mode (both CLI and Electron launcher) |
+| `CODEX_CHATGPT_WEB_BROWSER_IDLE_TIMEOUT_SEC=<N>` | Close idle managed Chrome after `N` seconds (`0` disables) |
+| `CODEX_CHATGPT_WEB_CHROME=/path/to/chrome` | Override auto-detected browser binary |
+| `CODEX_CHATGPT_WEB_MAX_BROWSER_TABS=<1-5>` | Cap Electron launcher tabs (low-memory default: `2`) |
+| `CODEX_CHATGPT_WEB_RETAINED_TAB_TTL_SEC=<N>` | Electron retained tab TTL (`0` closes tabs immediately after each turn) |
+| `CODEX_CHATGPT_WEB_DISABLE_GPU=1` | Disable hardware acceleration in Electron launcher |
+
+> **Note on anti-bot challenges:** `chatgpt.com` may occasionally present verification challenges to headless Chromium. If headless turns fail on a challenge, switch to headed mode (`codex-chatgpt-web config set headless false && codex-chatgpt-web restart`) while keeping `--low-memory` and `idle-timeout` enabled so Chrome still exits to 0 MB when idle.
+
+See [docs/headless-low-memory.md](docs/headless-low-memory.md) for the full reference.
+
+---
+
+## Modes & Full harness (MCP tools)
 
 | Mode | Sending messages | Local Codex tools |
 | --- | --- | --- |
-| **Browser-only** | Automatic | No |
-| **Full harness (With Automation)** | Automatic | Yes, through MCP |
-| **Zero Risk** | Paste and send manually | Yes, through a separate MCP connector |
+| **Browser-only** (`--browser-only`) | Automatic | No |
+| **Full harness** (`--full`) | Automatic | Yes, through [OpenAI tunnel-client](https://github.com/openai/tunnel-client) + MCP |
+| **Zero Risk** (Launcher only) | Paste and send manually | Yes, through `Codex Zero Risk` connector |
 
-Zero Risk does not read or operate the ChatGPT page. Choose the model and `Codex Zero Risk` connector yourself, paste and send the prepared prompt, then confirm **Sent** in the launcher. Automatic models ending in **(Web)** expose their supported Effort choices in Codex. Instant and each Pro version have separate entries to preserve their context budgets; older saved model entries keep their original fixed mode.
+To set up Full harness mode from the CLI:
 
-<a id="full-harness"></a>
+```bash
+codex-chatgpt-web init --full --tunnel-id <TUNNEL_ID> --runtime-key-file <KEY_FILE>
+```
 
-### Full harness
+Then enable ChatGPT **Developer Mode**, create a connector named **`Codex Native2`** (**Authentication: None**, **Allow all actions**), and restart Codex. See [developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) for workspace policy details.
 
-Full mode connects ChatGPT's tool calls back to the current Codex task through the official
-[OpenAI tunnel-client](https://github.com/openai/tunnel-client). The tunnel is outbound: it does
-not expose a public IP, open an inbound port, or require router forwarding.
+---
 
-The launcher uses your system proxy for the tunnel. Explicitly configured proxy
-environment variables take priority; local connections stay local.
-
-The launcher's **MCP** page guides the complete setup. For the exact clicks, see the
-[video walkthroughs](TROUBLESHOOTING.md).
-
-> **Limits**
->
-> See [Limits](https://github.com/miuuyy/codex-chatgpt-web/discussions/309) for the current
-> ChatGPT message allowances for **GPT-5.6 Sol Pro** and **GPT-6 Astra**. Context limits depend on
-> the account type and selected effort. Plus Medium/High uses a measured 90,000-token window.
-> GPT-5.6 supports up to 270,000 tokens with experimental **3× context** enabled, with native
-> Codex compaction supported throughout.
->
-> GPT-6 Sol supports Bigger Context at Medium, High and available Extra High: **120,000 tokens
-> on Plus**, with compaction at **110,000**, and **240,000 on Pro**, with compaction at **220,000**.
-> GPT-6 Instant uses standard context.
-> GPT-5.6 and GPT-6 Pro keep their existing Bigger Context limits.
-
-1. Finish the required setup, open **MCP**, create the Tunnel and regular API key, then press
-   **Connect harness**.
-2. Enable ChatGPT **Developer Mode** and create a new Tunnel connector named exactly
-   **Codex Native2**, with **Authentication: None** and **Allow all actions**.
-3. Run **Verify runtime** to confirm that **Codex Native2** is attached and available.
-
-Write/modify actions also require the ChatGPT workspace and its administrator policy to permit
-them. See
-[developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt).
-Unexpected approval prompts fail closed unless `--auto-approve-tool-calls` is explicitly enabled;
-that option clicks **Allow once**, never a permanent grant.
-
-</details>
+## Subagents, Launcher & Development
 
 <details>
-<summary><strong>Diagnostics & subagents</strong></summary>
-
-<a id="operations"></a>
-
-Use **Activity** for safe local diagnostics and **Settings → Run doctor** for end-to-end health.
-Settings can also cancel a retained browser turn or remove the Codex integration before uninstall.
-**Settings → Temporary Chat** is on by default and keeps new task conversations out of ChatGPT
-history. Turn it off to use ordinary saved chats or if your connector is unavailable in that mode.
-ChatGPT memory and custom instructions may apply in either mode. **New browser chat for each turn**
-separately controls conversation reuse. An explicit choice to disable Temporary Chat is preserved when updating.
-Set `CODEX_CHATGPT_WEB_BROWSER_DIAGNOSTICS=1` only when every browser checkpoint needs a screenshot.
-
-New installs use **Compatibility V1** for cross-backend subagents. **Native** preserves Codex's own
-feature settings and enables plaintext Web-to-Web V2 delegation. Restart Codex and start a new task
-after changing the protocol:
+<summary><strong>Subagent protocol</strong></summary>
 
 ```bash
 codex-chatgpt-web subagents status
@@ -142,73 +141,35 @@ codex-chatgpt-web subagents native
 </details>
 
 <details>
-<summary><strong>Requirements & security</strong></summary>
+<summary><strong>Running the Electron desktop launcher (optional)</strong></summary>
 
-<a id="limitations-and-security"></a>
+You can still run the desktop launcher from source, optionally with low-memory constraints:
 
-- This is unofficial browser automation, not an OpenAI API. ChatGPT UI changes can break selectors;
-  drift fails explicitly instead of silently switching model or transport.
-- Browser state is a sensitive login artifact, and the loopback listener is reachable by processes
-  running as the same local user. Never share the launcher profile; use a trusted workstation.
-- Release packages currently target macOS 13+ (arm64/x64), Windows x64, and Linux x64. Runtime,
-  tests, and packaging are gated on all three in CI; account-bound browser and MCP flows use the
-  separate [release validation](docs/release-validation.md).
-- Builds are not yet platform-signed, so Gatekeeper or SmartScreen may warn. The installers verify
-  the published SHA-256 manifest before installation.
-
-Read the complete [architecture](docs/architecture.md) and
-[security model](docs/security-model.md) before enabling full mode. Report vulnerabilities through
-[SECURITY.md](SECURITY.md).
-
-Task prompts are processed by OpenAI and conversations remain in your ChatGPT history.
-
-Validation coverage: [release validation](docs/release-validation.md).
-
-This is independent software and is not affiliated with or endorsed by OpenAI. Use it only with
-your own account and in accordance with applicable [Terms of Use](https://openai.com/policies/terms-of-use/)
-and workspace policies; it does not bypass authentication or access controls.
+```bash
+CODEX_CHATGPT_WEB_LOW_MEMORY=1 bun run app
+```
 
 </details>
 
 <details>
-<summary><strong>Run from source & develop</strong></summary>
-
-<a id="development"></a>
+<summary><strong>Development & verification</strong></summary>
 
 ```bash
-git clone https://github.com/miuuyy/codex-chatgpt-web.git && \
-cd codex-chatgpt-web && \
-bun run app
+bun run typecheck
+bun test ./tests
+bun run launcher:test
 ```
-
-This source path requires Bun 1.4.0. The command installs locked dependencies and opens the app.
-
-```bash
-bun run app
-bun run dev:launcher
-bun run src/cli.ts dev status
-bun run dev:chat compaction-lab "Reply with exactly: DEV READY"
-bun run verify
-bun run smoke:subagents
-bun run app:package
-```
-
-`dev:launcher` uses a separate profile and account under `~/.codex-chatgpt-web-dev`. `dev:chat` exercises the real browser and compaction paths with explicit simulated tool results, without changing your normal Codex route. See the [DEV chat harness](docs/dev-chat.md) for setup and commands.
 
 </details>
 
-## Star History
+---
 
-<a href="https://www.star-history.com/?repos=miuuyy%2Fcodex-chatgpt-web&type=date&legend=top-left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&theme=dark&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=miuuyy/codex-chatgpt-web&type=date&legend=top-left&sealed_token=hBVvg_eOjfMFDrfyeo5FPQkIwcvBEmXc6F7ZoOKnfFE4KPCs67o34w4XwVuM-bHGnKR-SKCAN_TSTWrzuqSBNU-RjNZCLT4f-xNs9qcDhciQtemxHKuuFj0N5YNqZIihdaQfakrh2ANhOrvP0K2LmLXX2zbsYyVaYZknyTnlYeIS_mOGvMcO32ZmPCHK">
-  </picture>
-</a>
+## Security & notice
+
+- This is independent, unofficial browser automation — not an official OpenAI API. Use it only with your own account in accordance with applicable [Terms of Use](https://openai.com/policies/terms-of-use/).
+- Browser session files and tunnel credentials are stored privately under `~/.codex-chatgpt-web` (`0600`), and the proxy binds to loopback (`127.0.0.1`) only.
+- Read [docs/architecture.md](docs/architecture.md) and [docs/security-model.md](docs/security-model.md) before enabling Full mode.
 
 ---
 
-[Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [CI](https://github.com/miuuyy/codex-chatgpt-web/actions/workflows/ci.yml)
-
-Also by me: <img src="assets/readme/persona-voice.svg" width="20" height="20" alt=""> [ChatGPT Persona Voice](https://github.com/miuuyy/ChatGPT-Persona-Voice) — local, near-real-time custom voices for ChatGPT and Codex.
+[Headless & Low Memory](docs/headless-low-memory.md) · [Architecture](docs/architecture.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
