@@ -401,9 +401,12 @@ function validateSessionMeta(
 ): void {
   const payload = record(item.payload);
   if (!("parentThreadId" in identity)) {
+    // App-server clients that orchestrate their own agents (T3 Code delegates) label top-level
+    // threads thread_source "subagent". Codex itself spawned it only if it has a parent thread or
+    // a subagent source object, so those fields, not the label, decide root ownership.
     if (item.type !== "session_meta" || payload?.id !== identity.threadId
       || typeof payload.source !== "string" || payload.source === "subagent"
-      || payload.parent_thread_id != null || payload.thread_source === "subagent"
+      || payload.parent_thread_id != null
       || (payload.agent_path != null && payload.agent_path !== "/root")) {
       throw new Error("Codex rollout session metadata does not authenticate the requested root thread");
     }

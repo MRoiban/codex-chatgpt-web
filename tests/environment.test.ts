@@ -1379,6 +1379,20 @@ describe("trusted Codex task environment continuity", () => {
     expect(() => store.resolve(request)).toThrow("environment conflicts");
   });
 
+  test("a top-level thread that an app-server client labels subagent still resolves as root", () => {
+    const { codexHome, request, rolloutPath, nativeContext } = cwdlessRolloutFixture("danger-full-access");
+    const write = (session: Record<string, unknown>) => writeFileSync(rolloutPath,
+      [{ type: "session_meta", payload: { id: rolloutThreadId, source: "vscode", ...session } }, nativeContext]
+        .map(value => JSON.stringify(value)).join("\n") + "\n");
+    // Captured from T3 Code delegate threads (2026-12-03): no parent, no agent path, string source.
+    write({ thread_source: "subagent" });
+    expect(new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome).resolve(request).cwd).toBe(root);
+    write({ thread_source: "subagent", parent_thread_id: rolloutParentId });
+    expect(() => new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome).resolve(request)).toThrow("requested root thread");
+    write({ thread_source: "subagent", agent_path: "/root/worker" });
+    expect(() => new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome).resolve(request)).toThrow("requested root thread");
+  });
+
   test.each(["workspace-write", "danger-full-access"] as const)("cwd-less %s cannot use cached authority or an earlier turn (#894)", mode => {
     const { codexHome, request, rolloutPath, nativeContext, writeContext } = cwdlessRolloutFixture(mode);
     const store = new ChatGptThreadEnvironmentStore(undefined, Date.now, codexHome);
