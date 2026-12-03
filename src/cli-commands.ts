@@ -1,11 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { browserLoginStateExists, loginToChatGpt } from "./browser-login";
 import { availableChatGptWebModelRoutes, chatGptWebRouteEfforts, resolveChatGptWebContextLimits } from "./chatgpt-web-models";
 import { autoDetectChromeExecutable, discoverChromeExecutables } from "./chrome-discovery";
 import { badge, formatDuration, formatKeyValueRows, style } from "./cli-ui";
-import { getCodexConfigPath, inspectCodexIntegration, uninstallCodexIntegration } from "./codex-integration";
+import {
+  getCodexConfigPath,
+  getCodexJournalPath,
+  getCodexJournalRecoveryPath,
+  inspectCodexIntegration,
+  uninstallCodexIntegration,
+} from "./codex-integration";
 import { readJournal } from "./codex-integration-journal";
 import type { AppConfig } from "./config";
 import { atomicWriteFile, getConfigDir, getConfigPath, loadConfig, loadConfigForSetup, saveConfig } from "./config";
@@ -931,11 +937,17 @@ export async function initCommand(args: string[], helpers: PromptHelpers): Promi
   const interactive = !yes && Boolean(stdin.isTTY && stdout.isTTY);
   stdout.write(`${style.bold(`codex-chatgpt-web ${VERSION}`)} — Quick Setup\n\n`);
 
-  // 0. Check for existing Codex integration journal targeting another CODEX_HOME
+  // 0. Check for existing Codex integration journal (orphaned or targeting another CODEX_HOME)
   const existingJournal = readJournal();
   if (existingJournal && "configPath" in existingJournal && typeof existingJournal.configPath === "string") {
     const activeConfigPath = getCodexConfigPath();
-    if (resolve(existingJournal.configPath) !== resolve(activeConfigPath)) {
+    if (!existsSync(existingJournal.configPath)) {
+      rmSync(getCodexJournalPath(), { force: true });
+      rmSync(getCodexJournalRecoveryPath(), { force: true });
+      stdout.write(
+        `${badge("info", "codex")} Cleared stale Codex journal (previous ${existingJournal.configPath} no longer exists); targeting ${activeConfigPath}\n`,
+      );
+    } else if (resolve(existingJournal.configPath) !== resolve(activeConfigPath)) {
       const journalCodexHome = dirname(existingJournal.configPath);
       const activeCodexHome = dirname(activeConfigPath);
       if (switchCodexHome) {

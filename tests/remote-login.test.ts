@@ -228,6 +228,20 @@ test("headless CLI init migrates launcher config + mismatched CODEX_HOME journal
     expect(existsSync(exportedPath)).toBe(true);
     const exported = JSON.parse(readFileSync(exportedPath, "utf8"));
     expect(exported.cookies.some((c: { name: string }) => c.name === "__Secure-next-auth.session-token")).toBe(true);
+
+    // Orphaned journal (deleted config.toml) is cleared automatically by init
+    rmSync(join(newCodexHome, "config.toml"), { force: true });
+    const recoveredInit = runCli([
+      "init", "--browser-only", "--chrome", fakeChrome, "--no-start", "--yes",
+    ], {
+      CODEX_CHATGPT_WEB_HOME: appHome,
+      CODEX_HOME: newCodexHome,
+      DISPLAY: undefined,
+      WAYLAND_DISPLAY: undefined,
+    });
+    expect(recoveredInit.status).toBe(0);
+    expect(recoveredInit.stdout).toContain("Cleared stale Codex journal");
+    expect(existsSync(join(newCodexHome, "config.toml"))).toBe(true);
   } finally {
     if (prevAppHome === undefined) delete process.env.CODEX_CHATGPT_WEB_HOME;
     else process.env.CODEX_CHATGPT_WEB_HOME = prevAppHome;
